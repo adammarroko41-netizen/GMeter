@@ -32,13 +32,16 @@ struct LiveView: View {
                     }
                     .padding(.vertical, 60)
                 } else {
-                    GForceCircle(current: model.current, peaks: model.livePeaks).frame(maxHeight: 300)
+                    GForceCircle(current: model.current, peaks: model.livePeaks)
+                        .containerRelativeFrame(.vertical) { height, _ in min(300, height * 0.45) }
                     values
                 }
             }
             .padding(.horizontal)
         }
         .safeAreaInset(edge: .bottom) { controls }
+        // Darüber passen Kreis, Werte und Knöpfe nicht mehr zusammen auf den Bildschirm.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .sheet(isPresented: $isCalibrating) { CalibrationView() }
         .alert("Handy sicher fixiert?", isPresented: $isConfirmingSafety) {
             Button("Ja, Aufnahme starten") {
@@ -87,24 +90,32 @@ struct LiveView: View {
     }
 
     private func row(_ name: String, _ value: Double, _ peak: Double, _ color: Color, signed: Bool = false) -> some View {
+        // VoiceOver liest je Zeile nur den Namen samt Werten, sonst käme jede Spalte einzeln.
         GridRow {
-            Text(name)
+            Text(name).lineLimit(1).fixedSize()
+                .accessibilityValue("\(gText(value, signed: signed)) G, Peak \(gText(peak, signed: signed)) G")
             GeometryReader { box in
                 let full = max(1.5, abs(peak), abs(value))
                 ZStack(alignment: .leading) {
                     Capsule().fill(.quaternary)
-                    Capsule().fill(color).frame(width: box.size.width * abs(value) / full)
+                    Capsule().fill(color).frame(width: box.size.width * min(1, abs(value) / full))
                     Rectangle().fill(.primary).frame(width: 2)
                         .offset(x: min(box.size.width - 2, box.size.width * abs(peak) / full))
                 }
             }
             .frame(height: 12)
-            Text(gText(value, signed: signed)).font(.title3.bold().monospacedDigit())
-            Text(gText(peak, signed: signed)).font(.title3.monospacedDigit()).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+            number(gText(value, signed: signed)).bold()
+            number(gText(peak, signed: signed)).foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityValue("\(gText(value, signed: signed)) G, Peak \(gText(peak, signed: signed)) G")
+    }
+
+    /// Feste Breite, damit die Balken nicht mit den Zahlen springen.
+    private func number(_ text: String) -> some View {
+        Text("+0,00").lineLimit(1).fixedSize().hidden()
+            .overlay(alignment: .trailing) { Text(text).fixedSize() }
+            .font(.title3.monospacedDigit())
+            .accessibilityHidden(true)
     }
 
     private var controls: some View {

@@ -108,7 +108,7 @@ struct SessionDetailView: View {
     private func cell(_ g: Double, _ signed: Bool) -> some View {
         VStack(alignment: .trailing) {
             Text("\(gText(g, signed: signed)) G").bold()
-            Text("\(gToMetersPerSecondSquared(g).formatted(.number.precision(.fractionLength(1)))) m/s²")
+            Text("\(((gToMetersPerSecondSquared(g) * 10).rounded() / 10 + 0).formatted(.number.precision(.fractionLength(1)))) m/s²")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .monospacedDigit()
@@ -138,9 +138,12 @@ struct SessionDetailView: View {
         } header: {
             Text("Zeitverlauf")
         } footer: {
-            Text("Geglättet mit 5 Hz, Zeit in Sekunden ab Start. Antippen zeigt den Wert.")
+            Text("Geglättet mit 5 Hz, Zeit ab Start. Antippen zeigt den Wert.")
         }
-        .onChange(of: window) { position = min(position, total - visible) }
+        .onChange(of: window) {
+            // Um den angetippten Zeitpunkt herum vergrößern.
+            position = max(0, min(selected.map { $0 - visible / 2 } ?? position, total - visible))
+        }
     }
 
     private func chart(_ curve: Curve) -> some View {
@@ -151,24 +154,41 @@ struct SessionDetailView: View {
                 Text(curve.id).font(.subheadline.bold())
                 Spacer()
                 if let marked {
-                    Text("\(gText(marked.value, signed: true)) G bei \(marked.time.formatted(.number.precision(.fractionLength(1)))) s")
+                    Text("\(gText(marked.value, signed: true)) G bei \(timeText(marked.time))")
                         .font(.subheadline.monospacedDigit())
                 }
             }
             Chart {
-                RuleMark(y: .value("Null", 0)).foregroundStyle(.secondary).lineStyle(StrokeStyle(lineWidth: 0.5))
+                RuleMark(y: .value("Null", 0)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 0.5))
                 ForEach(points, id: \.time) { p in
                     LineMark(x: .value("Zeit", p.time), y: .value("G", p.value), series: .value("Abschnitt", p.segment))
                         .foregroundStyle(curve.color)
                         .lineStyle(StrokeStyle(lineWidth: 1.5))
                 }
                 if let marked {
-                    RuleMark(x: .value("Zeit", marked.time)).foregroundStyle(.secondary)
+                    RuleMark(x: .value("Zeit", marked.time)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1))
                     PointMark(x: .value("Zeit", marked.time), y: .value("G", marked.value)).foregroundStyle(curve.color)
                 }
             }
             .chartXScale(domain: 0...total)
             .chartYScale(domain: curve.range)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: timeStep)) { value in
+                    AxisGridLine()
+                    AxisValueLabel { if let s = value.as(Double.self) { Text(durationText(s)) } }
+                }
+            }
+            .chartYAxis {
+                AxisMarks { value in
+                    AxisGridLine()
+                    // Feste Breite, damit alle drei Zeitachsen genau übereinanderliegen.
+                    AxisValueLabel {
+                        if let g = value.as(Double.self) {
+                            Text(g.formatted(.number.precision(.fractionLength(1)))).frame(width: 30, alignment: .leading)
+                        }
+                    }
+                }
+            }
             .chartScrollableAxes(.horizontal)
             .chartXVisibleDomain(length: visible)
             .chartScrollPosition(x: $position)
@@ -179,6 +199,16 @@ struct SessionDetailView: View {
             .accessibilityLabel("Zeitverlauf \(curve.id)")
         }
         .padding(.vertical, 4)
+    }
+
+    /// Runde Zeitabstände für höchstens fünf Beschriftungen je Ausschnitt.
+    private var timeStep: Double {
+        [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].first { $0 >= visible / 5 } ?? visible / 5
+    }
+
+    private func timeText(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1, fractionalSecondsLength: 1))
+            .locale(Locale(identifier: "de_DE")))
     }
 
     /// Zeitlich sortierte Punkte zwischen zwei Zeiten, ohne alle zu durchlaufen.
