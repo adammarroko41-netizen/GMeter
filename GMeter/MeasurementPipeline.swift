@@ -85,10 +85,12 @@ final class MeasurementPipeline: @unchecked Sendable {
         }
     }
 
-    func finishRecording() async throws -> SessionMeta? {
+    /// Liefert einen Schreibfehler, wenn die letzten Messwerte fehlen.
+    func finishRecording() async throws -> Error? {
         try await perform { [self] in
             defer { recorder = nil }
-            return try recorder?.finish()
+            _ = try recorder?.finish()
+            return recorder?.writeError
         }
     }
 

@@ -107,7 +107,7 @@ public struct ForwardLearner {
         magnitudes += magnitude * dt
         duration += dt
         guard duration >= 1 else { return nil }
-        guard length(sum) / magnitudes >= 0.9 else { throw CalibrationError.directionUnclear }
+        guard length(sum) / magnitudes >= 0.98 else { throw CalibrationError.directionUnclear }
         return normalize(sum)
     }
 }

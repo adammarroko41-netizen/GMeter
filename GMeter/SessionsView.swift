@@ -20,6 +20,7 @@ struct SessionsView: View {
                                            description: Text("Starte im Tab „Live“ eine Aufnahme."))
                 }
             }
+            .safeAreaInset(edge: .bottom) { MessageBanner().padding() }
             .navigationTitle("Sessions")
             .navigationDestination(for: UUID.self) { id in
                 if let meta = model.sessions.first(where: { $0.id == id }) { SessionDetailView(meta: meta) }
@@ -54,9 +55,12 @@ private struct SessionRow: View {
                 value("arrow.right", "Rechts", meta.summary.peak.right, .turnRight)
             }
             .font(.subheadline.monospacedDigit())
-            if meta.status == .recovered {
-                Label("Wiederhergestellt", systemImage: "bandage").font(.caption).foregroundStyle(.secondary)
+            Group {
+                if meta.status == .recovered { Label("Wiederhergestellt", systemImage: "bandage") }
+                if meta.status == .recording { Label("Nicht abgeschlossen, Speicher freigeben", systemImage: "externaldrive.badge.exclamationmark") }
+                if meta.summary.mountMoved != nil { Label("Handy bewegt", systemImage: "exclamationmark.triangle") }
             }
+            .font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }

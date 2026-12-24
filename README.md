@@ -24,6 +24,8 @@ iPhone-App (ab iOS 17), die G-Kräfte im Auto, vor allem auf der Rennstrecke, un
 
 Stimmt eine Richtung nicht, nulle neu und prüf noch einmal. Bleibt sie falsch, verwende die Werte nicht. Im Modus Achterbahn zeigt Vertikal im Stand 1 G.
 
+**Erst stoppen, dann das Handy abnehmen.** Jede Drehung in der Halterung sieht für GMeter wie G-Kraft aus. Kippt das Handy im Modus Auto oder Sonstiges länger als eine Sekunde um mehr als 30°, markiert GMeter die Session. Bleibt es so, zählen die Werte danach nicht für die größten Werte. Kleineres Verrutschen erkennt die App nicht.
+
 **Neu nullen** musst du nach jedem Verrutschen, Umsetzen oder Ummontieren.
 
 ## Werte verstehen

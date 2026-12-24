@@ -7,6 +7,8 @@ struct SessionDetailView: View {
         var id: String
         var color: Color
         var points: [ChartPoint]
+        /// Fest für die ganze Session, damit die Skala beim Scrollen nicht springt.
+        var range: ClosedRange<Double>
     }
 
     private struct SharedFile: Identifiable {
@@ -36,6 +38,12 @@ struct SessionDetailView: View {
                 LabeledContent("Dauer", value: durationText(meta.summary.duration))
                 LabeledContent("Modus", value: meta.mode.title)
                 if meta.origin == .demo { HStack { DemoBadge(); Text("Erfundene Werte") } }
+                if let moved = meta.summary.mountMoved {
+                    Label(moved.returned
+                        ? "Das Handy war ab etwa \(durationText(moved.time)) stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht."
+                        : "Handy ab etwa \(durationText(moved.time)) verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.",
+                        systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
                 if meta.status == .recovered { Label("Nach einem Abbruch wiederhergestellt", systemImage: "bandage") }
             }
             summary
@@ -160,6 +168,7 @@ struct SessionDetailView: View {
                 }
             }
             .chartXScale(domain: 0...total)
+            .chartYScale(domain: curve.range)
             .chartScrollableAxes(.horizontal)
             .chartXVisibleDomain(length: visible)
             .chartScrollPosition(x: $position)
@@ -215,10 +224,14 @@ struct SessionDetailView: View {
             lat.append(ChartPoint(time: s.time, value: v.lateral, segment: segment))
             vert.append(ChartPoint(time: s.time, value: v.vertical, segment: segment))
         }
+        func curve(_ title: String, _ color: Color, _ points: [ChartPoint]) -> Curve {
+            let low = points.reduce(-0.5) { min($0, $1.value) }, high = points.reduce(0.5) { max($0, $1.value) }
+            return Curve(id: title, color: color, points: points, range: (low * 1.05)...(high * 1.05))
+        }
         return [
-            Curve(id: "Längs (+ Gas, − Bremse)", color: .accelerating, points: long),
-            Curve(id: "Quer (+ rechts, − links)", color: .turnRight, points: lat),
-            Curve(id: "Vertikal", color: .vertical, points: vert),
+            curve("Längs (+ Gas, − Bremse)", .accelerating, long),
+            curve("Quer (+ rechts, − links)", .turnRight, lat),
+            curve("Vertikal", .vertical, vert),
         ]
     }
 

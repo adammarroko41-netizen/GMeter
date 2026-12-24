@@ -68,3 +68,18 @@ struct DemoBadge: View {
             .accessibilityLabel("Demo-Daten, keine echte Messung")
     }
 }
+
+struct MessageBanner: View {
+    @Environment(MeasurementModel.self) private var model
+
+    var body: some View {
+        if let text = model.message {
+            HStack(alignment: .top) {
+                Text(text).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Hinweis schließen", systemImage: "xmark") { model.message = nil }.labelStyle(.iconOnly)
+            }
+            .padding(10)
+            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        }
+    }
+}

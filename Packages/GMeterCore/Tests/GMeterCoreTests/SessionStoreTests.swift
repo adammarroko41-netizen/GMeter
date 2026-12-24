@@ -149,4 +149,69 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(try store.list(), [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(meta.id.uuidString).path))
     }
+
+    /// Voller Speicher: Die komprimierte Datei lässt sich nicht schreiben.
+    func testUnfinishableSessionStaysVisible() throws {
+        let recorder = try start()
+        for s in drive(500) { _ = try recorder.append(s) }
+        let id = try XCTUnwrap(try store.list().first).id
+        let blocker = directory.appendingPathComponent(id.uuidString).appendingPathComponent("samples.zlib")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
+        try Data([1]).write(to: blocker.appendingPathComponent("x"))
+        XCTAssertThrowsError(try recorder.finish())
+
+        let kept = try XCTUnwrap(try store.recoverUnfinished().first)
+        XCTAssertEqual(kept.status, .recording)
+        XCTAssertEqual(kept.summary, analyze(try store.samples(for: id), calibration: kept.calibration, mode: .car))
+        XCTAssertEqual(kept.summary.sampleCount, 500)
+
+        try FileManager.default.removeItem(at: blocker)
+        XCTAssertEqual(try store.recoverUnfinished().map(\.status), [.recovered])
+    }
+
+    // MARK: Handy aus der Halterung genommen
+
+    /// Stillstehendes Auto, Handy um `degrees` nach hinten gekippt.
+    private func tilted(_ degrees: Double, seconds: ClosedRange<Double>) -> [MotionSample] {
+        let a = degrees * .pi / 180
+        return stride(from: seconds.lowerBound, to: seconds.upperBound, by: 0.01).map {
+            MotionSample(time: $0, userAcceleration: .zero, gravity: Vec3(0, -cos(a), -sin(a)))
+        }
+    }
+
+    private func curve(seconds: ClosedRange<Double>) -> [MotionSample] {
+        stride(from: seconds.lowerBound, to: seconds.upperBound, by: 0.01).map { Mount.upright.sample(time: $0, right: 0.8) }
+    }
+
+    private func check(_ samples: [MotionSample], mode: RideMode = .car) throws -> SessionSummary {
+        analyze(samples, calibration: try Mount.upright.calibration(), mode: mode)
+    }
+
+    func testRemovingPhoneBeforeStopDoesNotCreatePeaks() throws {
+        let s = try check(curve(seconds: 0...10) + tilted(0, seconds: 10...12)
+            + tilted(20, seconds: 12...12.3) + tilted(90, seconds: 12.3...15))
+        XCTAssertEqual(s.peak.right, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(s.peak.braking + s.peak.accelerating, 0, accuracy: 1e-9)
+        XCTAssertEqual(s.held.verticalMin, 0, accuracy: 1e-9)
+        XCTAssertEqual(s.duration, 14.99, accuracy: 0.02)
+        let moved = try XCTUnwrap(s.mountMoved)
+        XCTAssertFalse(moved.returned)
+        XCTAssertEqual(moved.time, 11, accuracy: 0.05)
+    }
+
+    func testReturningPhoneIsOnlyFlagged() throws {
+        // Könnte auch eine abgedriftete Schätzung in einer langen Kurve sein: warnen, nichts verwerfen.
+        let s = try check(curve(seconds: 0...10) + tilted(45, seconds: 10...13) + curve(seconds: 13...20))
+        XCTAssertEqual(s.mountMoved?.returned, true)
+        XCTAssertGreaterThan(s.peak.braking + s.peak.accelerating, 0.5)
+    }
+
+    func testNormalDrivingIsNotFlagged() throws {
+        XCTAssertNil(try check(tilted(10, seconds: 0...10)).mountMoved)
+        XCTAssertNil(try check(tilted(0, seconds: 0...5) + tilted(60, seconds: 5...5.5) + tilted(0, seconds: 5.5...9)).mountMoved)
+    }
+
+    func testCoasterIsNeverFlagged() throws {
+        XCTAssertNil(try check(tilted(0, seconds: 0...5) + tilted(180, seconds: 5...10), mode: .coaster).mountMoved)
+    }
 }

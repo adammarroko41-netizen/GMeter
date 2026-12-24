@@ -17,9 +17,45 @@ public struct SessionMeta: Codable, Identifiable, Equatable, Sendable {
 }
 
 public func analyze(_ samples: [MotionSample], calibration: Calibration, mode: RideMode) -> SessionSummary {
-    var analyzer = SessionAnalyzer()
-    for s in samples { analyzer.add(TimedAxes(time: s.time, axes: calibration.axes(s, mode: mode))) }
-    return analyzer.summary
+    func summary(_ samples: some Sequence<MotionSample>) -> SessionSummary {
+        var analyzer = SessionAnalyzer()
+        for s in samples { analyzer.add(TimedAxes(time: s.time, axes: calibration.axes(s, mode: mode))) }
+        return analyzer.summary
+    }
+
+    var result = summary(samples)
+    // In der Achterbahn gehört jede Lage zur Fahrt.
+    guard mode != .coaster, let moved = mountMovement(samples, up: calibration.up) else { return result }
+    result.mountMoved = moved
+    if !moved.returned {
+        let valid = summary(samples.lazy.filter { $0.time < moved.time })
+        result.peak = valid.peak
+        result.held = valid.held
+    }
+    return result
+}
+
+/// Erkennt ein abgenommenes oder verrutschtes Handy: über 1 s mehr als 30° gegen die genullte Lage gekippt.
+/// Startwerte: So stark neigt sich kein Auto, die Schwerkraftschätzung von iOS kann in langen Kurven aber abweichen.
+/// Deshalb wird nur verworfen, was danach nie wieder zur genullten Lage passt.
+private func mountMovement(_ samples: [MotionSample], up: Vec3) -> MountMovement? {
+    var movement: MountMovement?
+    var lastStable = 0.0
+    var stableSince: Double?, tiltedSince: Double?
+    for s in samples {
+        let cosine = dot(normalize(-s.gravity), up)
+        stableSince = cosine >= cos(10 * Double.pi / 180) ? stableSince ?? s.time : nil
+        tiltedSince = cosine < cos(30 * Double.pi / 180) ? tiltedSince ?? s.time : nil
+        if let stableSince, s.time - stableSince >= 1 {
+            lastStable = s.time
+            movement?.returned = true
+        }
+        if let tiltedSince, s.time - tiltedSince >= 1, movement?.returned != false {
+            // 1 s Vorlauf, denn schon das Greifen erschüttert das Handy.
+            movement = MountMovement(time: max(0, lastStable - 1), returned: false)
+        }
+    }
+    return movement
 }
 
 /// Ein Ordner je Session: `meta.json` plus `samples.bin` (laufend) oder `samples.zlib` (fertig).
@@ -44,12 +80,17 @@ public struct SessionStore: Sendable {
         return SessionRecorder(store: self, meta: meta, handle: try FileHandle(forWritingTo: rawURL(meta.id)))
     }
 
-    /// Stellt Aufnahmen nach einem Abbruch fertig. Nur beim App-Start aufrufen, nie während einer Aufnahme.
+    /// Stellt Aufnahmen nach einem Abbruch fertig. Nie während einer Aufnahme aufrufen.
+    /// Lässt sich eine nicht abschließen, etwa bei vollem Speicher, kommt sie mit Status `recording` und
+    /// berechneter Zusammenfassung zurück. Ihre Messwerte bleiben lesbar.
     public func recoverUnfinished() throws -> [SessionMeta] {
         try list().compactMap { meta in
             guard FileManager.default.fileExists(atPath: rawURL(meta.id).path) else { return nil }
-            // Eine nicht rettbare Session darf die übrigen nicht aufhalten, ihre Dateien bleiben liegen.
-            return try? finalize(meta, status: meta.status == .recording ? .recovered : meta.status)
+            if let done = try? finalize(meta, status: meta.status == .recording ? .recovered : meta.status) { return done }
+            var kept = meta
+            kept.status = .recording
+            kept.summary = analyze((try? samples(for: meta.id)) ?? [], calibration: meta.calibration, mode: meta.mode)
+            return kept
         }
     }
 
@@ -138,6 +179,8 @@ public final class SessionRecorder {
     private var last: (sensor: Double, recorded: Double)?
     private var lastFlush = 0.0
     private var pendingGap: Double?
+    /// Gesetzt, wenn Messwerte nicht mehr geschrieben werden konnten.
+    public private(set) var writeError: Error?
 
     init(store: SessionStore, meta: SessionMeta, handle: FileHandle) {
         self.store = store
@@ -147,7 +190,7 @@ public final class SessionRecorder {
 
     /// Sichert den Messwert und liefert ihn mit der Zeit ab Aufnahmestart zurück.
     public func append(_ s: MotionSample) throws -> MotionSample {
-        guard handle != nil else { throw CocoaError(.fileWriteUnknown) }
+        guard handle != nil else { throw writeError ?? CocoaError(.fileWriteUnknown) }
         var out = s
         if let last {
             out.time = last.recorded + (pendingGap.map { max(1, $0) } ?? s.time - last.sensor)
@@ -173,7 +216,7 @@ public final class SessionRecorder {
     }
 
     public func finish() throws -> SessionMeta {
-        try? flush() // Bereits gesicherte Werte werden auch nach einem Schreibfehler fertiggestellt.
+        try? flush() // Bereits Gesichertes wird trotzdem fertiggestellt, `writeError` meldet den Verlust.
         try? handle?.close()
         handle = nil
         return try store.finalize(meta, status: .complete)
@@ -188,6 +231,7 @@ public final class SessionRecorder {
             try? handle.close()
             self.handle = nil
             buffer.removeAll()
+            writeError = error
             throw error
         }
         buffer.removeAll(keepingCapacity: true)

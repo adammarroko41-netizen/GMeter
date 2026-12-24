@@ -143,6 +143,13 @@ final class CalibrationTests: XCTestCase {
         }) { XCTAssertEqual($0 as? CalibrationError, .directionUnclear) }
     }
 
+    func testLearnerRejectsTurningWhileLaunching() {
+        var learner = ForwardLearner(restForce: Vec3(0, 1, 0))
+        XCTAssertThrowsError(try (0..<300).forEach { i in
+            _ = try learner.add(Mount.upright.sample(time: Double(i) / 100, forward: 0.3, right: i < 65 ? 0 : 0.3))
+        }) { XCTAssertEqual($0 as? CalibrationError, .directionUnclear) }
+    }
+
     func testUnitConversion() {
         XCTAssertEqual(metersPerSecondSquaredToG(9.80665), 1, accuracy: 1e-12)
         XCTAssertEqual(gToMetersPerSecondSquared(2), 19.6133, accuracy: 1e-12)

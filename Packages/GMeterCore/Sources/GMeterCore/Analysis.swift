@@ -66,8 +66,18 @@ public struct SessionSummary: Codable, Equatable, Sendable {
     public var peak = DirectionValues()
     /// Höchstes Mittel über 0,5 s.
     public var held = DirectionValues()
+    /// Gesetzt, wenn das Handy offenbar aus der Halterung genommen wurde oder verrutscht ist.
+    public var mountMoved: MountMovement?
 
     public init() {}
+}
+
+public struct MountMovement: Codable, Equatable, Sendable {
+    /// Beginn in Sekunden ab Aufnahmestart.
+    public var time: Double
+    /// `true`: Die Lage stimmte später wieder, alles wird gewertet.
+    /// `false`: Werte ab `time` zählen nicht für die größten Werte.
+    public var returned: Bool
 }
 
 /// Berechnet die Zusammenfassung fortlaufend aus Rohwerten.

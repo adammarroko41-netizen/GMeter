@@ -18,7 +18,7 @@ struct LiveView: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(model.state != .idle)
-                if let message = model.message { banner(message) }
+                MessageBanner()
                 if !model.isSensorAvailable {
                     ContentUnavailableView("Kein Bewegungssensor", systemImage: "sensor.fill",
                                            description: Text("Dieses Gerät liefert keine Bewegungsdaten."))
@@ -65,15 +65,6 @@ struct LiveView: View {
         }
         .font(.title3.monospacedDigit())
         .padding(.top, 8)
-    }
-
-    private func banner(_ text: String) -> some View {
-        HStack(alignment: .top) {
-            Text(text).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
-            Button("Hinweis schließen", systemImage: "xmark") { model.message = nil }.labelStyle(.iconOnly)
-        }
-        .padding(10)
-        .background(.quaternary, in: .rect(cornerRadius: 10))
     }
 
     private var values: some View {
@@ -144,7 +135,7 @@ struct LiveView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            Label("Handy sicher fixieren. Nicht während der Fahrt bedienen.", systemImage: "exclamationmark.triangle.fill")
+            Label("Handy sicher fixieren. Nicht während der Fahrt bedienen. Erst stoppen, dann abnehmen.", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal)

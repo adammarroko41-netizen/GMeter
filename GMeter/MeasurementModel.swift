@@ -15,6 +15,8 @@ final class MeasurementModel {
     private(set) var captureProgress = 0.0
     private(set) var calibration: Calibration?
     private(set) var sessions: [SessionMeta] = []
+    /// Lesbar, aber noch nicht abgeschlossen, etwa wegen vollen Speichers.
+    private var unfinished: [SessionMeta] = []
     var message: String?
 
     var mode: RideMode {
@@ -60,7 +62,10 @@ final class MeasurementModel {
             DispatchQueue.main.async { self?.fail(error) }
         }
         pipeline.configure(calibration: calibration, mode: mode)
-        Task { await recover() }
+        Task {
+            await recover()
+            state = .idle
+        }
     }
 
     private func apply(_ s: MeasurementPipeline.Snapshot) {
@@ -73,7 +78,7 @@ final class MeasurementModel {
 
     private func fail(_ error: Error) {
         if state == .recording {
-            stopRecording(because: "Aufnahme beendet: \(error.localizedDescription) Bereits gesicherte Daten bleiben erhalten.")
+            stopRecording(because: "Aufnahme beendet: \(error.localizedDescription) Bis dahin gesicherte Daten bleiben erhalten.")
         } else {
             message = "Sensorfehler: \(error.localizedDescription)"
         }
@@ -122,12 +127,15 @@ final class MeasurementModel {
         interruptedAt = nil
         Task {
             do {
-                _ = try await pipeline.finishRecording()
-                message = reason ?? "Session gespeichert."
+                let lost = try await pipeline.finishRecording()
+                message = reason ?? lost.map { "Gespeichert, aber die letzten Messwerte fehlen: \($0.localizedDescription)" }
+                    ?? "Session gespeichert."
+                reloadSessions()
             } catch {
-                message = "Speichern unvollständig: \(error.localizedDescription) Die Daten werden beim nächsten App-Start gerettet."
+                await recover()
+                message = [reason, "Speichern unvollständig: \(error.localizedDescription)", unfinishedText]
+                    .compactMap { $0 }.joined(separator: " ")
             }
-            reloadSessions()
             state = .idle
         }
     }
@@ -197,19 +205,33 @@ final class MeasurementModel {
 
     // MARK: Sessions
 
+    private var unfinishedText: String? {
+        unfinished.isEmpty ? nil
+            : "\(unfinished.count) Aufnahme(n) noch nicht abgeschlossen. Gib Speicher frei und starte GMeter neu. Lösche die App nicht."
+    }
+
     private func recover() async {
         let store = store
-        let recovered = (try? await pipeline.perform { try store.recoverUnfinished() }) ?? []
-        if !recovered.isEmpty {
-            message = recovered.count == 1 ? "Eine unterbrochene Aufnahme wurde wiederhergestellt."
-                : "\(recovered.count) unterbrochene Aufnahmen wurden wiederhergestellt."
+        do {
+            let found = try await pipeline.perform { try store.recoverUnfinished() }
+            unfinished = found.filter { $0.status == .recording }
+            let count = found.count - unfinished.count
+            let rescued = count == 0 ? nil : count == 1 ? "Eine unterbrochene Aufnahme wurde wiederhergestellt."
+                : "\(count) unterbrochene Aufnahmen wurden wiederhergestellt."
+            let text = [rescued, unfinishedText].compactMap { $0 }.joined(separator: " ")
+            if !text.isEmpty { message = text }
+        } catch {
+            message = "Sessions nicht lesbar: \(error.localizedDescription)"
         }
         reloadSessions()
-        state = .idle
     }
 
     private func reloadSessions() {
-        do { sessions = try store.list().filter { $0.status != .recording } } catch {
+        do {
+            sessions = try store.list().compactMap { meta in
+                meta.status == .recording ? unfinished.first { $0.id == meta.id } : meta
+            }
+        } catch {
             message = "Sessions nicht lesbar: \(error.localizedDescription)"
         }
     }
