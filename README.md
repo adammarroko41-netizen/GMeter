@@ -1,1 +1,119 @@
 # GMeter
+
+iPhone-App (ab iOS 17), die G-Kräfte im Auto, vor allem auf der Rennstrecke, und in der Achterbahn misst: Beschleunigen, Bremsen, Links, Rechts und Vertikal. Mit Live-Kreis, Aufzeichnung, Kurven und Export als CSV oder JSON. Alles bleibt auf dem Handy.
+
+> **Sicherheit:** Das Handy muss fest sitzen, lose wird es zum Geschoss. Bediene GMeter nur im Stand oder als Beifahrer und beachte die Regeln von Strecke oder Park.
+
+## Erster Einsatz im Auto
+
+1. Handy fest in eine starre Halterung setzen. Schwingt sie, misst du die Halterung statt das Auto.
+2. Auf ebener Fläche anhalten.
+3. **Live → Montage nullen → Nullpunkt messen**, Handy etwa 3 Sekunden nicht berühren.
+4. Fahrtrichtung festlegen:
+   - **Geräteseite wählen:** Steht das Handy aufrecht und du schaust auf das Display, ist es die Rückseite.
+   - **Durch Anfahren lernen:** besser bei schräger Montage. Im Stand antippen, dann geradeaus vorwärts anfahren, bis das Handy vibriert.
+5. **Vorzeichen prüfen**, bevor du den Werten traust. Fahr langsam auf einer freien Fläche, ein Beifahrer liest ab:
+
+| Du machst | Anzeige | Punkt im Kreis |
+|---|---|---|
+| stehen | alle Werte etwa 0 | Mitte |
+| sanft anfahren | Beschleunigen | oben |
+| bremsen | Bremsen | unten |
+| Rechtskurve | Rechts | rechts |
+| Linkskurve | Links | links |
+
+Stimmt eine Richtung nicht, nulle neu und prüf noch einmal. Bleibt sie falsch, verwende die Werte nicht. Im Modus Achterbahn zeigt Vertikal im Stand 1 G.
+
+**Neu nullen** musst du nach jedem Verrutschen, Umsetzen oder Ummontieren.
+
+## Werte verstehen
+
+- **Spitze:** kurzer Höchstwert der Rohdaten, einzelne Ausreißer entfernt. Curbs, Schlaglöcher und Vibration zählen mit.
+- **Gehalten:** höchstes Mittel über 0,5 Sekunden. Das ist der passendere Wert für Kurven und Bremsen.
+- **Rechts** heißt Rechtskurve, auch wenn es dich dabei nach links drückt.
+- **Neigung verfälscht:** GMeter zieht den Stand als festen Nullpunkt ab. 3° Wanken machen etwa 0,05 G aus, 10 % Gefälle etwa 0,1 G. Dafür driftet der Wert in langen Kurven nicht weg.
+- **Vergleichswerte von iOS:** Im Export stehen unter `*_ios_g` dieselben Achsen mit der laufenden Schwerkraftschätzung von iOS.
+
+GMeter ist kein geeichtes Messgerät.
+
+## Export
+
+In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt den Punkt als Dezimalzeichen. In einem deutschen Excel öffnest du sie über **Daten → Aus Text/CSV** und stellst beides ein.
+
+## Einschränkungen durch iOS
+
+- **Kein Messen im Hintergrund.** Bei gesperrtem Display oder in einer anderen App hält iOS GMeter an. Bei der Rückkehr läuft die Aufnahme weiter, die Lücke ist in den Kurven sichtbar und zählt nicht zur Dauer. Der Schalter **Display bei Aufnahme anlassen** verhindert nur das automatische Sperren.
+- **App-Abbruch:** Messwerte werden etwa jede halbe Sekunde gesichert. Beim nächsten Start stellt GMeter die Aufnahme wieder her.
+- **Hitze:** In der Sonne hinter der Scheibe kann das iPhone das Display dimmen oder abschalten.
+
+## Mit Xcode installieren
+
+Gebaut mit Xcode 27, das Projekt braucht mindestens Xcode 16.
+
+1. `Config/Local.xcconfig` anlegen. Die Datei wird nicht eingecheckt:
+
+   ```
+   PRODUCT_BUNDLE_IDENTIFIER = com.deinname.gmeter
+   DEVELOPMENT_TEAM = ABCDE12345
+   ```
+
+   Die Bundle-ID muss weltweit einmalig sein. Statt der Team-ID kannst du in Xcode unter **Target GMeter → Signing & Capabilities** dein **Personal Team** wählen. Xcode schreibt sie dann ins Projekt, also vor einem Commit wieder entfernen.
+2. `GMeter.xcodeproj` öffnen. Deinen Apple-Account in den Xcode-Einstellungen unter **Accounts** hinzufügen.
+3. iPhone per Kabel verbinden, als Ziel wählen und **Run** drücken.
+4. Beim ersten Mal auf dem iPhone den **Entwicklermodus** einschalten (Einstellungen → Datenschutz & Sicherheit, Neustart) und dem Entwickler unter **Allgemein → VPN & Geräteverwaltung** vertrauen.
+
+## IPA erzeugen
+
+**Unsigniert per Skript**, empfohlen für Sideloading:
+
+```bash
+./scripts/build-ipa.sh
+```
+
+Das Ergebnis liegt in `build/GMeter-unsigned.ipa`. Dieselbe Datei erzeugt GitHub Actions bei jedem Push auf `main` (**Actions → letzter Lauf → Artifacts**). Der Download ist eine ZIP-Datei, die IPA liegt darin.
+
+**Signiert mit Xcode:**
+
+1. Als Ziel **Any iOS Device (arm64)** wählen, dann **Product → Archive**.
+2. Im Organizer **Distribute App** wählen und einer für dein Team angebotenen Methode folgen, etwa **Debugging**.
+3. Bietet Xcode deinem kostenlosen Team keinen Export an: Archiv mit Rechtsklick **Im Finder zeigen**, dann **Paketinhalt zeigen**. `Products/Applications/GMeter.app` in einen neuen Ordner `Payload` kopieren, den Ordner komprimieren und die ZIP-Datei in `GMeter.ipa` umbenennen.
+
+Eine unsignierte IPA lässt sich nicht direkt installieren. Die folgenden Programme signieren sie mit deinem Apple-Account.
+
+## Sideloading
+
+**Sideloadly** (Mac oder Windows)
+1. [Sideloadly](https://sideloadly.io) installieren, iPhone per Kabel verbinden.
+2. IPA hineinziehen, Apple-Account eingeben und **Start** drücken.
+
+**AltStore Classic** (Mac oder Windows)
+1. [AltServer installieren](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos) und starten. Im Finder für das iPhone die Anzeige über WLAN einschalten.
+2. Über das AltServer-Symbol **Install AltStore** und dein iPhone wählen.
+3. IPA aufs iPhone übertragen, etwa per AirDrop. In AltStore **My Apps → +** antippen und sie auswählen.
+4. Zum Erneuern muss AltServer auf dem Rechner im selben WLAN laufen.
+
+**SideStore** (Computer nur zur Einrichtung)
+1. **LocalDevVPN** aus dem App Store installieren und verbinden.
+2. Am Computer mit **iloader** SideStore aufs iPhone installieren, siehe [Anleitung](https://docs.sidestore.io/docs/installation/install).
+3. In SideStore unter **My Apps** die IPA hinzufügen. Zum Installieren und Erneuern braucht es WLAN und das verbundene VPN.
+
+Entwicklermodus und Vertrauen wie oben beschrieben einschalten.
+
+### Grenzen des kostenlosen Apple-Accounts
+
+- **7 Tage:** Danach startet die App nicht mehr, bis du sie neu signierst. Installiere sie **darüber, mit derselben Bundle-ID und demselben Account**, dann bleiben die Sessions erhalten. **Löschen der App löscht alle Sessions**, exportiere wichtige vorher.
+- **Drei Apps** gleichzeitig pro Gerät. AltStore oder SideStore zählt mit.
+- **Zehn App-IDs** innerhalb von 7 Tagen.
+
+Mit bezahltem Entwickler-Account hält die Signatur bis zu einem Jahr. GMeter braucht ihn nicht. Quellen: [Apple](https://developer.apple.com/support/compare-memberships), [Sideloadly](https://sideloadly.io/faq), [SideStore](https://docs.sidestore.io/docs/faq).
+
+## Entwicklung
+
+```bash
+swift test --package-path Packages/GMeterCore
+```
+
+- `Packages/GMeterCore`: Rechnung, Kalibrierung, Filter, Speicherung und Export, ohne CoreMotion.
+- `GMeter`: App mit CoreMotion und SwiftUI.
+- Im Simulator gibt es keinen Bewegungssensor. Dort läuft eine erfundene Fahrt, überall mit **DEMO** markiert. In der iPhone-Version ist sie nicht enthalten.
+- [Entwurf](docs/superpowers/specs/2026-12-25-gmeter-design.md) und [Umsetzungsplan](docs/superpowers/plans/2026-12-25-gmeter.md)
