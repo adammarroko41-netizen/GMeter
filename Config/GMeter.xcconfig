@@ -1,0 +1,7 @@
+// Eigene Werte gehören in Config/Local.xcconfig (wird nicht eingecheckt), zum Beispiel:
+//   PRODUCT_BUNDLE_IDENTIFIER = com.deinname.gmeter
+//   DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = de.gmeter.app
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

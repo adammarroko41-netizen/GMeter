@@ -101,6 +101,14 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(try recorder.append(drive(1, from: 10)[0]).time, 1.09, accuracy: 1e-6)
     }
 
+    func testGapDurationsAddUp() throws {
+        let recorder = try start()
+        for s in drive(10) { _ = try recorder.append(s) }
+        recorder.markGap(wallSeconds: 0) // Pause: nur sichern
+        recorder.markGap(wallSeconds: 30) // Fortsetzen: Dauer bekannt
+        XCTAssertEqual(try recorder.append(drive(1, from: 10)[0]).time, 30.09, accuracy: 1e-6)
+    }
+
     func testInvalidSamplesAreNotStored() throws {
         let recorder = try start()
         for s in drive(10) { _ = try recorder.append(s) }

@@ -150,7 +150,7 @@ public final class SessionRecorder {
         guard handle != nil else { throw CocoaError(.fileWriteUnknown) }
         var out = s
         if let last {
-            out.time = last.recorded + (pendingGap ?? s.time - last.sensor)
+            out.time = last.recorded + (pendingGap.map { max(1, $0) } ?? s.time - last.sensor)
         } else {
             out.time = 0
         }
@@ -168,7 +168,7 @@ public final class SessionRecorder {
 
     /// Trennt die Aufnahme. Die Dauer kommt von außen, weil die Sensoruhr im Ruhezustand stehen bleibt.
     public func markGap(wallSeconds: Double) {
-        if last != nil { pendingGap = max(1, (pendingGap ?? 0) + wallSeconds) }
+        if last != nil { pendingGap = (pendingGap ?? 0) + wallSeconds }
         try? flush() // Ein Fehler schließt die Datei, der nächste `append` meldet ihn.
     }
 
