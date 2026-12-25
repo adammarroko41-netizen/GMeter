@@ -191,6 +191,7 @@ final class SessionStoreTests: XCTestCase {
         let s = try check(curve(seconds: 0...10) + tilted(0, seconds: 10...12)
             + tilted(20, seconds: 12...12.3) + tilted(90, seconds: 12.3...15))
         XCTAssertEqual(s.peak.right, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(s.peak.combined), 0.8, accuracy: 1e-9)
         XCTAssertEqual(s.peak.braking + s.peak.accelerating, 0, accuracy: 1e-9)
         XCTAssertEqual(s.held.verticalMin, 0, accuracy: 1e-9)
         XCTAssertEqual(s.duration, 14.99, accuracy: 0.02)

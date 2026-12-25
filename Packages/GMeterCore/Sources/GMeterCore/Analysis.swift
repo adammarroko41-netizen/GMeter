@@ -54,6 +54,8 @@ public struct DirectionValues: Codable, Equatable, Sendable {
     public var right = 0.0
     public var verticalMax = 0.0
     public var verticalMin = 0.0
+    /// Größtes Gesamt-G eines Augenblicks. `nil` ohne Messwerte und bei Sessions aus älteren Versionen.
+    public var combined: Double?
 
     public init() {}
 }
@@ -86,8 +88,10 @@ public struct SessionAnalyzer {
 
     private struct Extremes {
         private var bounds: (low: Vec3, high: Vec3)?
+        private var combined: Double?
 
         mutating func add(_ v: Vec3) {
+            combined = max(combined ?? 0, AxisValues(v).combined)
             bounds = bounds.map { (simd_min($0.low, v), simd_max($0.high, v)) } ?? (v, v)
         }
 
@@ -100,6 +104,7 @@ public struct SessionAnalyzer {
             d.left = max(0, -low.y)
             d.verticalMax = high.z
             d.verticalMin = low.z
+            d.combined = combined
             return d
         }
     }

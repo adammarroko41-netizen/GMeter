@@ -43,6 +43,35 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual([s.peak.accelerating, s.peak.left, s.peak.right, s.held.accelerating], [0, 0, 0, 0])
     }
 
+    func testCombinedAddsBrakingAndTurning() throws {
+        XCTAssertEqual(AxisValues(longitudinal: -0.8, lateral: 0.6, vertical: 3).combined, 1, accuracy: 1e-9)
+        let s = summary((0..<100).map {
+            TimedAxes(time: Double($0) / 100, axes: AxisValues(longitudinal: -0.8, lateral: 0.6, vertical: 3))
+        })
+        XCTAssertEqual(try XCTUnwrap(s.peak.combined), 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(s.held.combined), 1, accuracy: 1e-9)
+    }
+
+    func testCombinedUsesTheSameMoment() throws {
+        // Erst bremsen, dann Kurve: nie beides zugleich.
+        let s = summary((0..<200).map {
+            TimedAxes(time: Double($0) / 100, axes: $0 < 100 ? AxisValues(longitudinal: -1) : AxisValues(lateral: 1))
+        })
+        XCTAssertEqual(try XCTUnwrap(s.peak.combined), 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(s.held.combined), 1, accuracy: 1e-9)
+    }
+
+    func testCombinedIgnoresSingleOutlier() throws {
+        XCTAssertEqual(try XCTUnwrap(summary(lateral(rest(50) + [5] + rest(50))).peak.combined), 0)
+    }
+
+    func testMetaWithoutCombinedStaysReadable() throws {
+        let old = #"{"accelerating":0.5,"braking":1,"left":0,"right":0.8,"verticalMax":0.1,"verticalMin":-0.1}"#
+        let d = try JSONDecoder().decode(DirectionValues.self, from: Data(old.utf8))
+        XCTAssertEqual(d.braking, 1)
+        XCTAssertNil(d.combined)
+    }
+
     func testVerticalMinimumCanStayAboveZero() {
         let s = summary((0..<100).map { TimedAxes(time: Double($0) / 100, axes: AxisValues(vertical: $0 < 50 ? 0.8 : 1.5)) })
         XCTAssertEqual(s.peak.verticalMin, 0.8)

@@ -36,6 +36,9 @@ public struct AxisValues: Codable, Equatable, Sendable {
         self.lateral = lateral
         self.vertical = vertical
     }
+
+    /// Gesamt-G: Gas oder Bremse und Kurve zusammen, ohne Vertikal.
+    public var combined: Double { (longitudinal * longitudinal + lateral * lateral).squareRoot() }
 }
 
 public enum RideMode: String, Codable, CaseIterable, Sendable {
