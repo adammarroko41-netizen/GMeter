@@ -102,6 +102,7 @@ struct DriveView: View {
                 } label: {
                     Label(model.state == .paused ? "Weiter" : "Pause",
                           systemImage: model.state == .paused ? "play.fill" : "pause.fill")
+                        .padding(.horizontal, 12)
                         .frame(maxWidth: .infinity, minHeight: 60)
                         .background(Color(white: 0.23), in: .capsule)
                 }
@@ -130,6 +131,7 @@ struct HoldButton: View {
 
     var body: some View {
         Label(title, systemImage: "stop.fill")
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 60)
             .background {
                 GeometryReader { box in

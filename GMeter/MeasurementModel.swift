@@ -16,7 +16,7 @@ final class MeasurementModel {
     private(set) var isMountMoved = false
     /// Vollbild mit Fahransicht und danach Ergebnis.
     private(set) var isDriving = false
-    /// Die eben gespeicherte Session, solange ihr Ergebnis gezeigt wird.
+    /// Die zuletzt gespeicherte Session für das Ergebnis.
     private(set) var finished: SessionMeta?
     private(set) var calibration: Calibration?
     private(set) var sessions: [SessionMeta] = []
@@ -133,8 +133,7 @@ final class MeasurementModel {
     /// Schließt das Ergebnis.
     func closeDrive() {
         guard state == .idle else { return }
-        isDriving = false
-        finished = nil
+        isDriving = false // `finished` bleibt bis zum nächsten Start, sonst blitzt beim Schließen die Fahransicht auf.
         message = nil
     }
 
