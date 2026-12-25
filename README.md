@@ -1,6 +1,6 @@
 # GMeter
 
-iPhone-App (ab iOS 17), die G-Kräfte im Auto, vor allem auf der Rennstrecke, und in der Achterbahn misst: Beschleunigen, Bremsen, Links, Rechts und Vertikal. Mit Live-Kreis, Aufzeichnung, Kurven und Export als CSV oder JSON. Alles bleibt auf dem Handy.
+iPhone-App (ab iOS 17), die G-Kräfte im Auto, vor allem auf der Rennstrecke, und in der Achterbahn misst: Beschleunigen, Bremsen, Links, Rechts und Vertikal. Mit Fahransicht im Vollbild, Aufzeichnung, Kurven und Export als CSV oder JSON. Alles bleibt auf dem Handy.
 
 > **Sicherheit:** Das Handy muss fest sitzen, lose wird es zum Geschoss. Bediene GMeter nur im Stand oder als Beifahrer und beachte die Regeln von Strecke oder Park.
 
@@ -28,8 +28,17 @@ Stimmt eine Richtung nicht, nulle neu und prüf noch einmal. Bleibt sie falsch, 
 
 **Neu nullen** musst du nach jedem Verrutschen, Umsetzen oder Ummontieren.
 
+## Während der Fahrt
+
+- **Start** öffnet die Fahransicht: das Gesamt-G groß, darunter der Kreis. Sie bleibt dunkel und dreht sich bis zum Stopp nicht mit.
+- **Quer montiert?** Schalte vor dem Start die Ausrichtungssperre im Kontrollzentrum aus. Setzt du das Handy um, nulle neu.
+- **Stopp** eine Sekunde halten. Danach zeigt GMeter deine besten gehaltenen Werte.
+- **Zurücksetzen** gibt es während der Aufnahme nur in der Pause. Es leert nur die Anzeige, die Session behält alle Werte.
+- **„Handy verrutscht? Im Stand prüfen“** erscheint, wenn das Handy im Modus Auto oder Sonstiges länger als eine Sekunde um mehr als 30° gekippt ist. Erst anhalten, dann nachsehen.
+
 ## Werte verstehen
 
+- **Gesamt:** Gas oder Bremse und Kurve im selben Augenblick zusammen, ohne Vertikal. 0,8 G Bremsen und 0,9 G rechts ergeben 1,2 G.
 - **Spitze:** kurzer Höchstwert der Rohdaten, einzelne Ausreißer entfernt. Curbs, Schlaglöcher und Vibration zählen mit.
 - **Gehalten:** höchstes Mittel über 0,5 Sekunden. Das ist der passendere Wert für Kurven und Bremsen.
 - **Rechts** heißt Rechtskurve, auch wenn es dich dabei nach links drückt.

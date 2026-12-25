@@ -185,13 +185,15 @@ final class MeasurementPipeline: @unchecked Sendable {
             snapshot.peaks = analyzer.summary.peak
         }
 
+        // Auch in der Pause, denn dort rückt man das Handy zurecht. Die gespeicherte Markierung berechnet `analyze`.
+        if recorder != nil {
+            mountMonitor?.add(sample)
+            snapshot.mountMoved = mountMonitor?.movement?.returned == false
+        }
+
         if let recorder, !isInterrupted {
             do {
-                let recorded = try recorder.append(sample)
-                let time = recorded.time
-                // Ungültige Messwerte kommen mit alter Zeit zurück und werden nicht gespeichert.
-                if lastRecordedTime.map({ time > $0 }) ?? true { mountMonitor?.add(recorded) }
-                snapshot.mountMoved = mountMonitor?.movement?.returned == false
+                let time = try recorder.append(sample).time
                 if let last = lastRecordedTime, time - last <= gapThreshold { snapshot.elapsed += time - last }
                 lastRecordedTime = time
             } catch {

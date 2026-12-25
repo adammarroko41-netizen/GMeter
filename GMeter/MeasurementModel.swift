@@ -146,6 +146,7 @@ final class MeasurementModel {
             do {
                 let (meta, lost) = try await pipeline.finishRecording()
                 message = reason ?? lost.map { "Gespeichert, aber die letzten Messwerte fehlen: \($0.localizedDescription)" }
+                    ?? message // Ein Hinweis auf eine Unterbrechung bleibt im Ergebnis sichtbar.
                 finished = meta
                 isDriving = meta != nil
                 reloadSessions()

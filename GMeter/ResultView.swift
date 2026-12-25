@@ -21,8 +21,9 @@ struct ResultView: View {
                         if meta.origin == .demo { DemoBadge() }
                     }
                     MessageBanner()
-                    if meta.summary.mountMoved != nil {
-                        Label("Handy bewegt, mehr dazu bei den Kurven", systemImage: "exclamationmark.triangle.fill")
+                    if let moved = meta.summary.mountMoved {
+                        Label(moved.returned ? "Das Handy war zeitweise gekippt. Die Werte können falsch sein."
+                            : "Handy verrutscht oder abgenommen. Spätere Werte zählen nicht mit.", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
                     content {

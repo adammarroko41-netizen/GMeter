@@ -17,7 +17,7 @@ struct DriveView: View {
                         total
                         Spacer(minLength: 0)
                         hints
-                        controls
+                        DriveControls()
                     }
                 }
                 .padding(.vertical, 12)
@@ -27,7 +27,7 @@ struct DriveView: View {
                     total
                     circle.frame(maxHeight: .infinity)
                     hints
-                    controls
+                    DriveControls()
                 }
                 .padding(.vertical)
             }
@@ -91,8 +91,13 @@ struct DriveView: View {
             MessageBanner()
         }
     }
+}
 
-    private var controls: some View {
+/// Eigene Ansicht, damit neue Messwerte die Knöpfe nicht ständig neu aufbauen.
+private struct DriveControls: View {
+    @Environment(MeasurementModel.self) private var model
+
+    var body: some View {
         HStack(spacing: 12) {
             if model.state == .busy {
                 ProgressView("Speichern …").frame(maxWidth: .infinity)
@@ -106,7 +111,7 @@ struct DriveView: View {
                         .frame(maxWidth: .infinity, minHeight: 60)
                         .background(Color(white: 0.23), in: .capsule)
                 }
-                HoldButton("Stopp halten") { model.stopRecording() }
+                HoldButton("Stopp halten", spokenTitle: "Aufnahme stoppen") { model.stopRecording() }
             }
         }
         .font(.title3.bold())
@@ -117,14 +122,19 @@ struct DriveView: View {
 }
 
 /// Löst erst nach `seconds` Halten aus. VoiceOver aktiviert ihn wie jeden anderen Knopf.
+/// `action` kann doppelt kommen und muss das vertragen.
 struct HoldButton: View {
     private let title: String
+    private let spokenTitle: String
     private let seconds: Double
     private let action: () -> Void
-    @State private var isPressing = false
+    /// Setzt sich auch zurück, wenn iOS die Berührung abbricht.
+    @GestureState private var isPressing = false
+    @State private var pressedAt: Date?
 
-    init(_ title: String, seconds: Double = 1, action: @escaping () -> Void) {
+    init(_ title: String, spokenTitle: String, seconds: Double = 1, action: @escaping () -> Void) {
         self.title = title
+        self.spokenTitle = spokenTitle
         self.seconds = seconds
         self.action = action
     }
@@ -138,17 +148,34 @@ struct HoldButton: View {
                     ZStack(alignment: .leading) {
                         Color(red: 0.55, green: 0.08, blue: 0.08)
                         Color.red.frame(width: isPressing ? box.size.width : 0)
+                            .animation(isPressing ? .linear(duration: seconds) : .easeOut(duration: 0.2), value: isPressing)
                     }
                 }
             }
             .clipShape(.capsule)
             .contentShape(.capsule)
-            .onLongPressGesture(minimumDuration: seconds, maximumDistance: 60, perform: action) { pressing in
-                withAnimation(pressing ? .linear(duration: seconds) : .easeOut(duration: 0.2)) { isPressing = pressing }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($isPressing) { value, pressing, _ in pressing = isNear(value) }
+                    .onChanged { if $0.translation == .zero, pressedAt == nil { pressedAt = $0.time } }
+                    .onEnded { value in
+                        // Falls die App kurz hing und der Timer zu spät dran wäre: Es zählt die echte Haltedauer.
+                        if let pressedAt, isNear(value), value.time.timeIntervalSince(pressedAt) >= seconds { action() }
+                    }
+            )
+            .onChange(of: isPressing) { _, pressing in if !pressing { pressedAt = nil } }
+            .task(id: isPressing) {
+                guard isPressing else { return }
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                action()
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
+            .accessibilityLabel(spokenTitle)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, action)
+    }
+
+    private func isNear(_ value: DragGesture.Value) -> Bool {
+        hypot(value.translation.width, value.translation.height) <= 60
     }
 }
