@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GMeter</title>
+<meta name="description" content="G-Kräfte beim Beschleunigen, Bremsen und in Kurven messen.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GMeter">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<main id="live">
+  <header><h1>GMeter</h1><span class="demo" hidden>DEMO</span></header>
+  <div class="segmented" id="mode" role="radiogroup" aria-label="Modus">
+    <label><input type="radio" name="mode" value="car">Auto</label>
+    <label><input type="radio" name="mode" value="coaster">Achterbahn</label>
+    <label><input type="radio" name="mode" value="other">Sonstiges</label>
+  </div>
+  <div class="message" role="status"></div>
+  <section id="needSensor" class="empty">
+    <h2>Sensor einschalten</h2>
+    <p>GMeter braucht den Bewegungssensor. Safari fragt danach um Erlaubnis.</p>
+    <button class="primary" id="enable">Sensor einschalten</button>
+  </section>
+  <section id="needCalibration" class="empty" hidden>
+    <h2>Erst die Montage nullen</h2>
+    <p>GMeter muss wissen, wie das Handy im Fahrzeug sitzt.</p>
+    <button class="primary calibrate">Montage nullen</button>
+  </section>
+  <section id="values" hidden>
+    <canvas class="circle" role="img" aria-label="G-Kreis"></canvas>
+    <div id="rows"></div>
+  </section>
+  <div class="controls">
+    <div class="buttons">
+      <button class="record" id="start">Start</button>
+      <button id="reset" aria-label="Peaks zurücksetzen">Zurücksetzen</button>
+    </div>
+    <p class="hint">⚠︎ Handy sicher fixieren. Nicht während der Fahrt bedienen. Erst stoppen, dann abnehmen.</p>
+  </div>
+</main>
+
+<main id="sessions" hidden>
+  <header><h1>Sessions</h1></header>
+  <div class="message" role="status"></div>
+  <ul id="list"></ul>
+</main>
+
+<main id="settings" hidden>
+  <header><h1>Einstellungen</h1></header>
+  <div class="message" role="status"></div>
+  <h3>Montage</h3>
+  <div class="card">
+    <div class="line"><span>Zuletzt genullt</span><span id="calibrated"></span></div>
+    <button class="line link calibrate">Montage nullen</button>
+  </div>
+  <p class="hint">Gilt, solange das Handy unverändert in der Halterung sitzt.</p>
+  <h3>Messung</h3>
+  <div class="card">
+    <div class="line"><span>Abtastrate</span><span id="rate"></span></div>
+    <label class="line"><span>Display bei Aufnahme anlassen</span><input type="checkbox" id="awake"></label>
+  </div>
+  <p class="hint">Die Abtastrate gibt der Browser vor. Bei gesperrtem Display oder in einer anderen App misst GMeter nicht weiter. Die Lücke wird in der Aufnahme vermerkt.</p>
+  <h3>Daten</h3>
+  <p class="hint">Alle Aufnahmen bleiben auf diesem Gerät. Wer die Web-App oder die Websitedaten löscht, löscht auch die Aufnahmen. Wichtige Fahrten vorher als CSV teilen.</p>
+</main>
+
+<nav aria-label="Bereiche">
+  <button data-tab="live" aria-current="page">Live</button>
+  <button data-tab="sessions">Sessions</button>
+  <button data-tab="settings">Einstellungen</button>
+</nav>
+
+<div id="drive" hidden>
+  <div class="status"><span id="elapsed"></span><span><span class="demo" hidden>DEMO</span> <span id="driveMode"></span></span></div>
+  <div class="total">
+    <div id="total" class="big">0,00</div>
+    <div class="sub"><span id="totalPeak"></span><button id="driveReset" aria-label="Peaks zurücksetzen">Zurücksetzen</button></div>
+  </div>
+  <div class="stage"><canvas class="circle" role="img" aria-label="G-Kreis"></canvas></div>
+  <div class="foot">
+    <div class="warning" id="moved">⚠︎ Handy verrutscht? Im Stand prüfen</div>
+    <div class="message" role="status"></div>
+    <div class="buttons">
+      <button id="pause">Pause</button>
+      <button id="stop" aria-label="Aufnahme stoppen, eine Sekunde halten"><span>Stopp halten</span></button>
+    </div>
+  </div>
+</div>
+
+<div id="result" class="page" hidden>
+  <h2>Session gespeichert</h2>
+  <div class="message" role="status"></div>
+  <div id="resultBody"></div>
+  <div class="buttons stacked">
+    <button class="primary" id="showCurves">Kurven ansehen</button>
+    <button id="closeResult">Fertig</button>
+  </div>
+</div>
+
+<div id="detail" class="page" hidden>
+  <div class="bar"><button class="link" id="closeDetail">‹ Zurück</button><h2 id="detailTitle"></h2>
+    <span><button class="link" data-export="csv">CSV</button> <button class="link" data-export="json">JSON</button></span></div>
+  <div id="detailBody"></div>
+  <div id="charts" hidden>
+    <h3>Zeitverlauf</h3>
+    <div class="segmented" role="radiogroup" aria-label="Ausschnitt">
+      <label><input type="radio" name="window" value="" checked>Alles</label>
+      <label><input type="radio" name="window" value="60">60 s</label>
+      <label><input type="radio" name="window" value="10">10 s</label>
+    </div>
+    <div class="chart"><p><b>Längs (+ Gas, − Bremse)</b><span></span></p><canvas data-axis="0" data-color="--green"></canvas></div>
+    <div class="chart"><p><b>Quer (+ rechts, − links)</b><span></span></p><canvas data-axis="1" data-color="--blue"></canvas></div>
+    <div class="chart"><p><b>Vertikal</b><span></span></p><canvas data-axis="2" data-color="--purple"></canvas></div>
+    <input type="range" id="position" min="0" step="any" value="0" aria-label="Ausschnitt verschieben">
+    <p class="hint">Geglättet mit 5 Hz, Zeit ab Start. Antippen zeigt den Wert.</p>
+  </div>
+  <button class="danger" id="delete">Session löschen</button>
+</div>
+
+<dialog id="safety">
+  <h2>Handy sicher fixiert?</h2>
+  <p>Ein loses Handy wird bei starken G-Kräften zum Geschoss. Bediene GMeter nur im Stand oder als Beifahrer und beachte die Regeln von Strecke oder Park.</p>
+  <p>Schalte im Kontrollzentrum die Ausrichtungssperre ein, sonst können starke Querkräfte das Bild drehen.</p>
+  <form method="dialog" class="buttons stacked">
+    <button class="primary" value="ok">Ja, Aufnahme starten</button><button value="cancel">Abbrechen</button>
+  </form>
+</dialog>
+
+<dialog id="calibration">
+  <h2>Montage nullen</h2>
+  <p class="demo-note" hidden><span class="demo">DEMO</span> Simulierte Montage: Rückseite nach vorn</p>
+  <p class="error" role="alert"></p>
+  <div data-step="intro">
+    <h3>Schritt 1 von 2: Stand</h3>
+    <ol><li>Handy fest in die Halterung setzen</li><li>Auf ebener Fläche anhalten</li><li>Handy nicht berühren, bis die Messung fertig ist</li></ol>
+    <button class="primary" id="measure">Nullpunkt messen</button>
+  </div>
+  <div data-step="measuring"><h3>Schritt 1 von 2: Stand</h3><p>Nicht bewegen …</p><progress max="1"></progress></div>
+  <div data-step="direction">
+    <h3>Schritt 2 von 2: Fahrtrichtung</h3>
+    <label class="line"><span>Zeigt nach vorn</span>
+      <select id="side">
+        <option value="back">Rückseite</option><option value="display">Display</option><option value="top">Oberkante</option>
+        <option value="bottom">Unterkante</option><option value="left">Linke Kante</option><option value="right">Rechte Kante</option>
+      </select></label>
+    <p class="hint">Steht das Handy aufrecht und du schaust auf das Display, zeigt die Rückseite nach vorn.</p>
+    <button class="primary" id="saveSide">Mit dieser Seite speichern</button>
+    <h3>Oder</h3>
+    <button id="learn">Durch Anfahren lernen</button>
+    <p class="hint">Genauer bei schräger Montage. Im Stand antippen, dann geradeaus vorwärts anfahren. Ein Ton meldet das Ende.</p>
+  </div>
+  <div data-step="learning"><h3>Schritt 2 von 2: Fahrtrichtung</h3><p>Jetzt geradeaus vorwärts anfahren …</p><progress max="1"></progress>
+    <p class="hint">Schau auf die Straße. Die Messung endet von selbst mit einem Ton.</p></div>
+  <div data-step="done"><h3 class="ok">✓ Montage gespeichert</h3><p>Nach jedem Verrutschen oder Umsetzen des Handys neu nullen.</p></div>
+  <button id="closeCalibration">Abbrechen</button>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
