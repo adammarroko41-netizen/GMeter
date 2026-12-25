@@ -25,7 +25,10 @@ public func analyze(_ samples: [MotionSample], calibration: Calibration, mode: R
 
     var result = summary(samples)
     // In der Achterbahn gehört jede Lage zur Fahrt.
-    guard mode != .coaster, let moved = mountMovement(samples, up: calibration.up) else { return result }
+    guard mode != .coaster else { return result }
+    var monitor = MountMonitor(up: calibration.up)
+    for s in samples { monitor.add(s) }
+    guard let moved = monitor.movement else { return result }
     result.mountMoved = moved
     if !moved.returned {
         let valid = summary(samples.lazy.filter { $0.time < moved.time })
@@ -38,11 +41,16 @@ public func analyze(_ samples: [MotionSample], calibration: Calibration, mode: R
 /// Erkennt ein abgenommenes oder verrutschtes Handy: über 1 s mehr als 30° gegen die genullte Lage gekippt.
 /// Startwerte: So stark neigt sich kein Auto, die Schwerkraftschätzung von iOS kann in langen Kurven aber abweichen.
 /// Deshalb wird nur verworfen, was danach nie wieder zur genullten Lage passt.
-private func mountMovement(_ samples: [MotionSample], up: Vec3) -> MountMovement? {
-    var movement: MountMovement?
-    var lastStable = 0.0
-    var stableSince: Double?, tiltedSince: Double?
-    for s in samples {
+public struct MountMonitor: Sendable {
+    private let up: Vec3
+    private var lastStable = 0.0
+    private var stableSince: Double?, tiltedSince: Double?
+    public private(set) var movement: MountMovement?
+
+    public init(up: Vec3) { self.up = up }
+
+    /// `s.time` ist die Zeit ab Aufnahmestart.
+    public mutating func add(_ s: MotionSample) {
         let cosine = dot(normalize(-s.gravity), up)
         stableSince = cosine >= cos(10 * Double.pi / 180) ? stableSince ?? s.time : nil
         tiltedSince = cosine < cos(30 * Double.pi / 180) ? tiltedSince ?? s.time : nil
@@ -55,7 +63,6 @@ private func mountMovement(_ samples: [MotionSample], up: Vec3) -> MountMovement
             movement = MountMovement(time: max(0, lastStable - 1), returned: false)
         }
     }
-    return movement
 }
 
 /// Ein Ordner je Session: `meta.json` plus `samples.bin` (laufend) oder `samples.zlib` (fertig).

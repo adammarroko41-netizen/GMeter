@@ -207,6 +207,18 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertGreaterThan(s.peak.braking + s.peak.accelerating, 0.5)
     }
 
+    func testMonitorWarnsLiveAndRecovers() throws {
+        var monitor = MountMonitor(up: try Mount.upright.calibration().up)
+        tilted(0, seconds: 0...5).forEach { monitor.add($0) }
+        XCTAssertNil(monitor.movement)
+        tilted(45, seconds: 5...5.9).forEach { monitor.add($0) }
+        XCTAssertNil(monitor.movement)
+        tilted(45, seconds: 5.9...6.2).forEach { monitor.add($0) }
+        XCTAssertEqual(monitor.movement?.returned, false)
+        tilted(0, seconds: 6.2...7.5).forEach { monitor.add($0) }
+        XCTAssertEqual(monitor.movement?.returned, true)
+    }
+
     func testNormalDrivingIsNotFlagged() throws {
         XCTAssertNil(try check(tilted(10, seconds: 0...10)).mountMoved)
         XCTAssertNil(try check(tilted(0, seconds: 0...5) + tilted(60, seconds: 5...5.5) + tilted(0, seconds: 5.5...9)).mountMoved)
