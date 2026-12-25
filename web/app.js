@@ -1,0 +1,697 @@
+import * as core from './core.js';
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const MODES = { car: 'Auto', coaster: 'Achterbahn', other: 'Sonstiges' };
+const DIRECTIONS = [['Beschleunigen', 'accelerating', '--green', '↑'], ['Bremsen', 'braking', '--red', '↓'],
+  ['Links', 'left', '--orange', '←'], ['Rechts', 'right', '--blue', '→']];
+/** `?demo` spielt erfundene Werte ab, zum Ausprobieren ohne Sensor. Immer sichtbar als DEMO markiert. */
+const DEMO = new URLSearchParams(location.search).has('demo');
+const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const KEY = DEMO ? 'demo-calibration' : 'calibration'; // Erfundene Montage nie für echte Fahrten verwenden.
+
+// MARK: Texte
+
+const format = (digits, sign = 'auto') => new Intl.NumberFormat('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits, signDisplay: sign });
+const plain = format(2), signed = format(2, 'exceptZero'), oneDigit = format(1);
+const gText = (g, withSign = false) => (withSign ? signed : plain).format(Math.round(g * 100) / 100 + 0);
+const durationText = s => {
+  s = Math.floor(s);
+  const pad = n => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
+};
+const dateText = iso => new Date(iso).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+
+const STALLED = 'Der Sensor liefert gerade keine Werte. Öffne GMeter neu, falls das bleibt.';
+let messageText = '';
+function message(text) {
+  messageText = text ?? '';
+  for (const box of $$('.message')) {
+    box.replaceChildren();
+    if (!messageText) continue;
+    const close = document.createElement('button');
+    close.textContent = '✕';
+    close.ariaLabel = 'Hinweis schließen';
+    close.onclick = () => message('');
+    box.append(messageText, close);
+  }
+}
+
+// MARK: Speicher (IndexedDB): `meta` je Session, `chunks` mit je etwa 0,5 s Messwerten
+
+const done = request => new Promise((ok, fail) => { request.onsuccess = () => ok(request.result); request.onerror = () => fail(request.error); });
+const database = new Promise((ok, fail) => {
+  const open = indexedDB.open('gmeter', 1);
+  open.onupgradeneeded = () => {
+    open.result.createObjectStore('meta', { keyPath: 'id' });
+    open.result.createObjectStore('chunks', { autoIncrement: true }).createIndex('session', 'session');
+  };
+  open.onsuccess = () => ok(open.result);
+  open.onerror = () => fail(open.error);
+});
+database.catch(() => {}); // Der erste Zugriff meldet den Fehler.
+async function transaction(mode, work) {
+  const tx = (await database).transaction(['meta', 'chunks'], mode);
+  const finished = new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = tx.onerror = () => fail(tx.error ?? new Error('Speichern abgebrochen')); });
+  const [result] = await Promise.all([work(tx.objectStore('meta'), tx.objectStore('chunks')), finished]);
+  return result;
+}
+const saveMeta = meta => transaction('readwrite', m => done(m.put(meta)));
+const loadSamples = async id => (await transaction('readonly', (_, c) => done(c.index('session').getAll(id)))).flatMap(({ data }) =>
+  Array.from({ length: data.length / 7 }, (_, i) => ({ t: data[7 * i], u: [...data.subarray(7 * i + 1, 7 * i + 4)], g: [...data.subarray(7 * i + 4, 7 * i + 7)] })));
+const deleteSession = id => transaction('readwrite', async (m, c) => {
+  m.delete(id);
+  for (const key of await done(c.index('session').getAllKeys(id))) c.delete(key);
+});
+async function finalize(meta, status) {
+  const finished = { ...meta, status, summary: core.analyze(await loadSamples(meta.id), meta.calibration, meta.mode) };
+  await saveMeta(finished);
+  return finished;
+}
+
+// MARK: Zustand
+
+let state = 'busy'; // idle, recording, paused, busy
+let sensor = 'off'; // off, on, missing
+let mode = stored('mode', 'car');
+let calibration = stored(KEY, null);
+let keepAwake = stored('keepAwake', true);
+let sessions = [], finished = null, safetyConfirmed = false;
+
+let current = [0, 0, 0], filter, analyzer, capture = null;
+let recording = null; // { meta, clock, monitor, buffer, lastFlush, elapsed, last, interrupted, writes, error, release }
+let interruptedAt = null, lastSampleAt = 0, rate = 0, rateWindow = { start: 0, count: 0 };
+
+function resetDisplay() {
+  filter = new core.LowPassFilter();
+  analyzer = new core.SessionAnalyzer();
+  current = [0, 0, 0];
+}
+resetDisplay();
+
+function process(s) {
+  lastSampleAt = performance.now();
+  rateWindow.count += 1;
+  const span = s.t - rateWindow.start;
+  if (span >= 1 || span < 0) {
+    rate = span > 0 && span < 2 ? rateWindow.count / span : 0;
+    rateWindow = { start: s.t, count: 0 };
+  }
+  advanceCapture(s);
+  if (!calibration) return;
+  const v = core.axes(calibration, s, mode);
+  current = filter.add(s.t, v);
+  if (!recording?.interrupted) analyzer.add(s.t, v);
+  if (!recording) return;
+  // Auch in der Pause, denn dort rückt man das Handy zurecht.
+  recording.monitor?.add(s);
+  if (!recording.interrupted) append(s);
+}
+
+// MARK: Sensor
+
+async function enableSensor() {
+  if (sensor === 'on') return true;
+  if (DEMO) { startDemo(); sensor = 'on'; render(); return true; }
+  if (!('DeviceMotionEvent' in window) || !isSecureContext) return sensorMissing();
+  try {
+    // Beide Anfragen noch im selben Antippen stellen, sonst lehnt iOS die zweite ab.
+    const answers = await Promise.all([DeviceMotionEvent, window.DeviceOrientationEvent].map(E => E?.requestPermission?.() ?? 'granted'));
+    if (answers[0] !== 'granted') {
+      message('Zugriff abgelehnt. Schließ GMeter ganz, öffne es neu und erlaube „Bewegung & Ausrichtung“.');
+      return false;
+    }
+  } catch (error) { message(`Sensor nicht verfügbar: ${error.message}`); return false; }
+
+  let sign = 0, orientation = null, resolve;
+  const first = new Promise(ok => { resolve = ok; });
+  const since = performance.now();
+  addEventListener('deviceorientation', e => { orientation = e; });
+  addEventListener('devicemotion', e => {
+    const a = e.acceleration, total = e.accelerationIncludingGravity;
+    if (a?.x == null || total?.x == null || document.hidden) return;
+    const u = [a.x / core.G, a.y / core.G, a.z / core.G];
+    const g = [total.x / core.G - u[0], total.y / core.G - u[1], total.z / core.G - u[2]];
+    if (!sign) {
+      // Das Vorzeichen einmal festlegen, danach nie mehr ändern. Ohne klare Antwort nach 1 s gilt: nur iOS kennt requestPermission.
+      if (orientation?.beta != null) sign = core.motionSign(g, orientation.beta, orientation.gamma);
+      if (!sign && performance.now() - since > 1000) sign = DeviceMotionEvent.requestPermission ? 1 : -1;
+      if (!sign) return;
+    }
+    resolve(true);
+    process({ t: e.timeStamp / 1000, u: core.scale(u, sign), g: core.scale(g, sign) });
+  });
+  const works = await Promise.race([first, new Promise(ok => setTimeout(ok, 3000, false))]);
+  if (!works) return sensorMissing();
+  sensor = 'on';
+  navigator.storage?.persist?.();
+  render();
+  return true;
+}
+function sensorMissing() {
+  sensor = 'missing';
+  $('#needSensor h2').textContent = 'Kein Bewegungssensor';
+  $('#needSensor p').textContent = 'Dieses Gerät liefert keine Bewegungsdaten. Öffne GMeter auf dem iPhone in Safari über HTTPS.';
+  render();
+  return false;
+}
+
+let demoScene = 'drive', demoStart = 0;
+function showDemo(scene) { demoScene = scene; demoStart = performance.now(); }
+function startDemo() {
+  showDemo('drive');
+  lastSampleAt = performance.now();
+  const lap = [[2, 0, 0, 0], [5, .5, 0, 0], [6.5, -1, 0, .05], [10, 0, 1.2, .15], [12, .45, 0, -.1], [13, -.7, 0, 0], [16, 0, -1.1, .1], [18, .3, 0, 0]];
+  let smooth = [0, 0, 0], last = performance.now();
+  setInterval(() => {
+    if (document.hidden) return;
+    const now = performance.now(), dt = (now - last) / 1000, t = (now - demoStart) / 1000;
+    last = now;
+    const target = demoScene === 'drive' ? lap.find(p => t % 18 < p[0]).slice(1) : demoScene === 'launch' ? [.3, 0, 0] : [0, 0, 0];
+    smooth = smooth.map((x, i) => x + (target[i] - x) * (1 - Math.exp(-6 * dt)));
+    const still = demoScene === 'standstill', noise = still ? .003 : .03;
+    const [f, r, u] = (still ? [0, 0, 0] : smooth).map(x => x + (Math.random() * 2 - 1) * noise);
+    process({ t: now / 1000, u: [-r, -u, f], g: [0, -1, 0] });
+  }, 1000 / 60);
+}
+
+// MARK: Display anlassen, Ton
+
+let wakeLock = null;
+async function updateWakeLock() {
+  const wanted = keepAwake && !document.hidden && (state === 'recording' || capture !== null);
+  if (wanted && (!wakeLock || wakeLock.released)) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
+  else if (!wanted) { wakeLock?.release(); wakeLock = null; }
+}
+let audio = null;
+function beep(ok) {
+  if (!audio) return;
+  const tone = audio.createOscillator();
+  tone.frequency.value = ok ? 880 : 220;
+  tone.connect(audio.destination);
+  tone.start();
+  tone.stop(audio.currentTime + .25);
+}
+
+// MARK: Aufnahme
+
+async function startRecording() {
+  if (state !== 'idle' || !calibration || sensor !== 'on') return;
+  state = 'busy';
+  render();
+  // Die Sperre verhindert, dass ein zweiter Tab diese Aufnahme als „abgebrochen“ rettet.
+  let release = () => {};
+  const locked = !navigator.locks || await new Promise(ok => navigator.locks.request('gmeter', { ifAvailable: true }, lock => {
+    ok(!!lock);
+    return lock && new Promise(r => { release = r; });
+  }));
+  try {
+    if (!locked) throw new Error('GMeter nimmt schon in einem anderen Tab auf.');
+    const meta = { formatVersion: 1, id: crypto.randomUUID(), date: new Date().toISOString(), mode, origin: DEMO ? 'demo' : 'sensor',
+      sampleRate: Math.round(rate), calibration, status: 'recording', summary: new core.SessionAnalyzer().summary };
+    await saveMeta(meta);
+    resetDisplay();
+    recording = { meta, clock: new core.RecordingClock(), monitor: mode === 'coaster' ? null : new core.MountMonitor(core.normalize(calibration.restForce)),
+      buffer: [], lastFlush: 0, elapsed: 0, last: null, interrupted: false, writes: Promise.resolve(), error: null, release };
+    finished = null;
+    message('');
+    state = 'recording';
+    if (document.hidden) interrupt();
+  } catch (error) {
+    release();
+    state = 'idle';
+    message(`Aufnahme nicht möglich: ${error.message}`);
+  }
+  render();
+}
+
+function append(s) {
+  const t = recording.clock.next(s.t);
+  if (t === null) return;
+  if (recording.last !== null && t - recording.last <= core.GAP) recording.elapsed += t - recording.last;
+  recording.last = t;
+  recording.buffer.push(t, ...s.u, ...s.g);
+  if (t - recording.lastFlush >= .5) flush();
+}
+function flush() {
+  const r = recording;
+  if (!r?.buffer.length || r.error) return;
+  const chunk = { session: r.meta.id, data: Float64Array.from(r.buffer) };
+  r.buffer = [];
+  r.lastFlush = r.last;
+  r.writes = r.writes.then(() => transaction('readwrite', (_, c) => done(c.add(chunk)))).catch(error => {
+    if (r.error) return;
+    r.error = error;
+    stopRecording(`Aufnahme beendet: ${error.message} Bis dahin gesicherte Daten bleiben erhalten.`);
+  });
+}
+
+function interrupt() {
+  recording.interrupted = true;
+  recording.clock.markGap(0);
+  flush();
+  interruptedAt ??= Date.now();
+}
+function endInterruption() {
+  const seconds = Math.max(0, (Date.now() - interruptedAt) / 1000);
+  recording.clock.markGap(seconds);
+  recording.interrupted = false;
+  interruptedAt = null;
+  return seconds;
+}
+function togglePause() {
+  if (state === 'recording') { interrupt(); state = 'paused'; } else if (state === 'paused') { endInterruption(); state = 'recording'; }
+  render();
+}
+
+async function stopRecording(reason) {
+  if (state !== 'recording' && state !== 'paused') return;
+  state = 'busy';
+  interruptedAt = null;
+  const r = recording;
+  r.interrupted = true;
+  flush();
+  render();
+  // Nicht auf `r.writes` warten, wenn der Aufruf selbst daraus kommt; dann ist ohnehin alles erledigt.
+  if (!r.error) await r.writes;
+  try {
+    finished = await finalize(r.meta, 'complete');
+    message(reason ?? (r.error ? `Gespeichert, aber die letzten Messwerte fehlen: ${r.error.message}` : messageText));
+  } catch (error) {
+    finished = null;
+    message([reason, `Speichern unvollständig: ${error.message} Gib Speicher frei und öffne GMeter neu.`].filter(Boolean).join(' '));
+  }
+  recording = null;
+  r.release();
+  state = 'idle';
+  await reloadSessions();
+  if (finished) showResult(finished);
+  render();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    endCapture(new Error('Messung abgebrochen.'));
+    if (state === 'recording') interrupt();
+  } else {
+    if (state === 'recording' && recording.interrupted) {
+      message(`Die Messung war ${Math.round(endInterruption())} s unterbrochen, weil GMeter nicht im Vordergrund war.`);
+    }
+    lastSampleAt = performance.now();
+  }
+  updateWakeLock();
+});
+addEventListener('pagehide', flush);
+
+// MARK: Montage nullen
+
+let restForce = null;
+function step(name, error = '') {
+  for (const box of $$('#calibration [data-step]')) box.hidden = box.dataset.step !== name;
+  $('#calibration .error').textContent = error;
+  $('#closeCalibration').textContent = name === 'done' ? 'Fertig' : 'Abbrechen';
+}
+function advanceCapture(s) {
+  if (!capture) return;
+  try {
+    let result = null;
+    if (capture.learner) {
+      result = capture.learner.add(s);
+      capture.progress = capture.learner.progress;
+    } else {
+      // 0,7 s warten, damit das Antippen nicht mitgemessen wird.
+      capture.start ??= s.t + .7;
+      if (s.t < capture.start) return;
+      capture.samples.push(s);
+      capture.progress = (s.t - capture.samples[0].t) / core.REST_DURATION;
+      if (capture.progress >= 1) result = core.measureRest(capture.samples);
+    }
+    if (result) endCapture(null, result);
+  } catch (error) { endCapture(error); }
+}
+function endCapture(error, result) {
+  if (!capture) return;
+  const { resolve, reject } = capture;
+  capture = null;
+  updateWakeLock();
+  if (error) reject(error); else resolve(result);
+}
+async function runCapture(running, fallback, scene, options, then) {
+  audio ??= window.AudioContext ? new AudioContext() : null;
+  audio?.resume();
+  step(running);
+  if (DEMO) showDemo(scene);
+  try {
+    const result = await new Promise((resolve, reject) => { capture = { progress: 0, samples: [], resolve, reject, ...options }; updateWakeLock(); });
+    then(result);
+    beep(true);
+  } catch (error) { step(fallback, error.message); beep(false); }
+  if (DEMO) showDemo('drive');
+}
+function saveCalibration(hint) {
+  calibration = core.makeCalibration(restForce, hint);
+  store(KEY, calibration);
+  resetDisplay();
+  step('done');
+  render();
+}
+async function openCalibration() {
+  if (state !== 'idle' || !await enableSensor()) return;
+  step('intro');
+  $('#calibration').showModal();
+}
+$('#measure').onclick = () => runCapture('measuring', 'intro', 'standstill', {}, r => { restForce = r; step('direction'); });
+$('#learn').onclick = () => runCapture('learning', 'direction', 'launch', { learner: new core.ForwardLearner(restForce) }, saveCalibration);
+$('#saveSide').onclick = () => { try { saveCalibration(core.SIDES[$('#side').value]); } catch (error) { step('direction', error.message); } };
+$('#closeCalibration').onclick = () => $('#calibration').close();
+$('#calibration').onclose = () => endCapture(new Error('Messung abgebrochen.'));
+
+// MARK: Anzeige
+
+/** Löst `light-dark()` auf, das Canvas nicht versteht. */
+function color(name, element) {
+  element.style.color = `var(${name})`;
+  return getComputedStyle(element).color;
+}
+function prepare(canvas) {
+  const box = canvas.getBoundingClientRect(), k = devicePixelRatio || 1;
+  const w = Math.round(box.width * k), h = Math.round(box.height * k);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const x = canvas.getContext('2d');
+  x.setTransform(k, 0, 0, k, 0, 0);
+  x.clearRect(0, 0, box.width, box.height);
+  x.font = '12px system-ui';
+  return [x, box.width, box.height];
+}
+
+/** Gas oben, Bremsen unten, Rechtskurve rechts. */
+function drawCircle(canvas, v, peak) {
+  const [x, w, h] = prepare(canvas);
+  if (w < 60 || h < 60) return;
+  const largest = Math.max(peak.accelerating, peak.braking, peak.left, peak.right);
+  const max = [1.5, 2, 3, 5].find(g => g >= largest) ?? 8;
+  const radius = Math.min(w, h) / 2 - 18, cx = w / 2, cy = h / 2;
+  const at = (lat, long) => [cx + lat / max * radius, cy - long / max * radius];
+  const text = color('--text', canvas), dim = color('--dim', canvas);
+  const ring = g => { x.beginPath(); x.arc(cx, cy, g / max * radius, 0, 7); x.stroke(); };
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.strokeStyle = x.fillStyle = dim;
+  x.lineWidth = 1;
+  x.globalAlpha = .4;
+  for (let g = max <= 2 ? .5 : 1, d = g; g < max; g += d) ring(g);
+  x.beginPath(); x.moveTo(...at(-max, 0)); x.lineTo(...at(max, 0)); x.moveTo(...at(0, -max)); x.lineTo(...at(0, max)); x.stroke();
+  x.globalAlpha = 1;
+  for (let g = max <= 2 ? .5 : 1, d = g; g < max; g += d) x.fillText(g.toLocaleString('de-DE'), ...at(g * .707, g * .707));
+  x.lineWidth = 2;
+  ring(max);
+  x.fillText('Gas', cx, cy - radius - 9); x.fillText('Bremse', cx, cy + radius + 10);
+  x.fillText('L', cx - radius - 9, cy); x.fillText('R', cx + radius + 9, cy);
+  x.lineWidth = 5;
+  x.lineCap = 'round';
+  for (const [key, lat, long, name] of [['accelerating', 0, 1, '--green'], ['braking', 0, -1, '--red'], ['left', -1, 0, '--orange'], ['right', 1, 0, '--blue']]) {
+    if (peak[key] <= .005) continue;
+    const g = Math.min(peak[key], max), [px, py] = at(lat * g, long * g);
+    x.strokeStyle = color(name, canvas);
+    x.beginPath(); x.moveTo(px - 12 * long, py - 12 * lat); x.lineTo(px + 12 * long, py + 12 * lat); x.stroke();
+  }
+  const size = core.combined(v), limit = size > max ? max / size : 1;
+  x.fillStyle = text;
+  x.beginPath(); x.arc(...at(v[1] * limit, v[0] * limit), 11, 0, 7); x.fill();
+}
+
+$('#rows').innerHTML = '<div class="row head"><span>in G</span><span></span><b>Jetzt</b><i>Peak</i></div>'
+  + [...DIRECTIONS, ['Vertikal', 'vertical', '--purple']].map(([name, key, c]) =>
+    `<div class="row" data-key="${key}" style="--c:var(${c})"><span>${name}</span><div class="meter"><u></u><s></s></div><b></b><i></i></div>`).join('');
+const rows = $$('#rows [data-key]').map(row => ({ key: row.dataset.key, bar: row.querySelector('u'), mark: row.querySelector('s'), now: row.querySelector('b'), peak: row.querySelector('i') }));
+const liveCircle = $('#live .circle'), driveCircle = $('#drive .circle');
+
+function frame() {
+  requestAnimationFrame(frame);
+  if (sensor !== 'on' || document.hidden) return;
+  // Eingefrorene Zahlen sähen aus wie echte.
+  const stalled = performance.now() - lastSampleAt > 1500;
+  if (stalled && !messageText) message(STALLED); else if (!stalled && messageText === STALLED) message('');
+  if (capture) for (const bar of $$('#calibration progress')) bar.value = Math.min(1, capture.progress);
+  const peak = analyzer.peak;
+  if (!$('#drive').hidden) {
+    $('#total').textContent = gText(core.combined(current));
+    $('#totalPeak').textContent = `G gesamt · max. ${gText(peak.combined ?? 0)}`;
+    $('#elapsed').textContent = `${state === 'paused' ? '❚❚ Pause ' : '● '}${durationText(recording?.elapsed ?? 0)}`;
+    $('#moved').classList.toggle('on', recording?.monitor?.movement?.returned === false);
+    drawCircle(driveCircle, current, peak);
+  } else if (!$('#values').hidden && !$('#live').hidden && $('#detail').hidden && $('#result').hidden) {
+    drawCircle(liveCircle, current, peak);
+    const now = { accelerating: Math.max(0, current[0]), braking: Math.max(0, -current[0]), left: Math.max(0, -current[1]), right: Math.max(0, current[1]), vertical: current[2] };
+    const vertical = Math.abs(peak.verticalMax) >= Math.abs(peak.verticalMin) ? peak.verticalMax : peak.verticalMin;
+    for (const row of rows) {
+      const sign = row.key === 'vertical', p = sign ? vertical : peak[row.key], v = now[row.key];
+      const full = Math.max(1.5, Math.abs(p), Math.abs(v));
+      row.bar.style.transform = `scaleX(${Math.abs(v) / full})`;
+      row.mark.style.left = `calc(${Math.abs(p) / full} * (100% - 2px))`;
+      row.now.textContent = gText(v, sign);
+      row.peak.textContent = gText(p, sign);
+    }
+  }
+  if (!$('#settings').hidden) $('#rate').textContent = `${Math.round(rate)} Hz`;
+}
+
+function render() {
+  const idle = state === 'idle', driving = state === 'recording' || state === 'paused' || (state === 'busy' && recording !== null);
+  $('#needSensor').hidden = sensor === 'on';
+  $('#enable').hidden = sensor === 'missing';
+  $('#needCalibration').hidden = sensor !== 'on' || !!calibration;
+  $('#values').hidden = sensor !== 'on' || !calibration;
+  $('#start').disabled = !idle || sensor !== 'on' || !calibration;
+  $('#reset').disabled = sensor !== 'on' || !calibration;
+  for (const input of $$('[name=mode]')) { input.checked = input.value === mode; input.disabled = !idle; }
+  $('#drive').hidden = !driving;
+  $('#drive').classList.toggle('paused', state === 'paused');
+  $('#driveMode').textContent = MODES[mode];
+  $('#pause').textContent = state === 'paused' ? 'Weiter' : 'Pause';
+  $('#pause').disabled = $('#stop').disabled = state === 'busy';
+  $('#stop span').textContent = state === 'busy' ? 'Speichern …' : 'Stopp halten';
+  $('#calibrated').textContent = calibration ? dateText(calibration.date) : 'noch nie';
+  $('#rate').textContent = sensor === 'on' ? `${Math.round(rate)} Hz` : '–';
+  $('#awake').checked = keepAwake;
+  updateWakeLock();
+}
+
+// MARK: Sessions, Ergebnis, Details
+
+const badge = meta => meta.origin === 'demo' ? '<span class="demo">DEMO</span>' : '';
+async function reloadSessions() {
+  try {
+    sessions = (await transaction('readonly', m => done(m.getAll()))).sort((a, b) => b.date.localeCompare(a.date));
+  } catch (error) { message(`Sessions nicht lesbar: ${error.message}`); }
+  // Nur eigene Werte, kein fremder Text: innerHTML ist hier unbedenklich.
+  $('#list').innerHTML = sessions.map(s => `<li><button data-id="${s.id}">
+    <div class="top"><b>${MODES[s.mode]}</b>${badge(s)}<span>${durationText(s.summary.duration)}</span></div><small>${dateText(s.date)}</small>
+    <div class="peaks">${DIRECTIONS.map(([name, key, c, arrow]) => `<span aria-label="${name}"><span style="color:var(${c})">${arrow}</span> ${gText(s.summary.peak[key])}</span>`).join('')}</div>
+    ${s.status === 'recovered' ? '<small>Wiederhergestellt</small>' : s.status === 'recording' ? '<small>Nicht abgeschlossen</small>' : ''}
+    ${s.summary.mountMoved ? '<small>⚠︎ Handy bewegt</small>' : ''}</button></li>`).join('')
+    || '<li class="empty"><h2>Noch keine Sessions</h2><p>Starte im Tab „Live“ eine Aufnahme.</p></li>';
+}
+
+function showResult(meta) {
+  const held = meta.summary.held, moved = meta.summary.mountMoved;
+  $('#resultBody').innerHTML = `<p class="dim">${MODES[meta.mode]} · ${durationText(meta.summary.duration)} ${badge(meta)}</p>
+    ${moved ? `<p class="warning">⚠︎ ${moved.returned ? 'Das Handy war zeitweise gekippt. Die Werte können falsch sein.' : 'Handy verrutscht oder abgenommen. Spätere Werte zählen nicht mit.'}</p>` : ''}
+    <div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt, gehalten</p>
+    <div class="card">${DIRECTIONS.map(([name, key, c]) => `<div class="line"><span class="name" style="--c:var(${c})">${name}</span><b>${gText(held[key])} G</b></div>`).join('')}</div>`;
+  $('#result').hidden = false;
+}
+
+let detail = null; // { meta, samples, curve, ranges, total, window, position, selected }
+async function openDetail(meta) {
+  detail = { meta };
+  const { peak, held, mountMoved: moved, duration } = meta.summary;
+  const cell = (g, sign) => g == null ? '<td>–</td>' : `<td><b>${gText(g, sign)} G</b><small>${oneDigit.format(Math.round(g * core.G * 10) / 10 + 0)} m/s²</small></td>`;
+  $('#detailTitle').textContent = MODES[meta.mode];
+  $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${durationText(duration)} ${badge(meta)}</p>
+    ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
+      : `Handy ab etwa ${durationText(moved.time)} verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.`}</p>` : ''}
+    ${meta.status === 'recovered' ? '<p class="dim">Nach einem Abbruch wiederhergestellt</p>' : ''}
+    <h3>Größte Werte</h3><table><tr><th></th><th>Spitze</th><th>Gehalten</th></tr>
+    ${[['Gesamt', 'combined', '--text'], ...DIRECTIONS, ['Vertikal max.', 'verticalMax', '--purple'], ['Vertikal min.', 'verticalMin', '--purple']].map(([name, key, c]) =>
+      `<tr><td><span class="name" style="--c:var(${c})">${name}</span></td>${cell(peak[key], key.startsWith('vertical'))}${cell(held[key], key.startsWith('vertical'))}</tr>`).join('')}</table>
+    <p class="hint">Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen.${meta.mode === 'coaster' ? ' Vertikal enthält die Schwerkraft, im Stand 1 G.' : ''}</p>`;
+  $('#charts').hidden = true;
+  for (const b of $$('[data-export]')) b.disabled = true;
+  $('#detail').hidden = false;
+  $('#detail').scrollTop = 0;
+  const own = detail;
+  try {
+    const samples = await loadSamples(meta.id);
+    if (detail !== own) return;
+    const curve = core.makeCurve(samples, meta.calibration, meta.mode);
+    const ranges = [0, 1, 2].map(i => curve.reduce(([lo, hi], p) => [Math.min(lo, p.v[i]), Math.max(hi, p.v[i])], [-.5, .5]).map(x => x * 1.05));
+    Object.assign(detail, { samples, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
+    for (const b of $$('[data-export]')) b.disabled = !samples.length;
+    $('[name=window][value=""]').checked = true;
+    $('#charts').hidden = curve.length < 2;
+    drawCharts();
+  } catch (error) { message(`Messwerte nicht lesbar: ${error.message}`); }
+}
+
+const visible = () => Math.min(detail.window ?? detail.total, detail.total);
+/** Index des ersten Punkts ab `t`. */
+function indexAt(curve, t) {
+  let low = 0, high = curve.length;
+  while (low < high) { const mid = (low + high) >> 1; if (curve[mid].t < t) low = mid + 1; else high = mid; }
+  return low;
+}
+const LEFT = 36;
+function drawCharts() {
+  if (!detail?.curve || $('#charts').hidden) return;
+  const { curve, total, position: from, selected } = detail, span = visible();
+  const slider = $('#position');
+  slider.hidden = span >= total;
+  slider.max = total - span;
+  slider.value = from;
+  let marked = null;
+  if (selected !== null) {
+    const i = indexAt(curve, selected), a = curve[i - 1], b = curve[i];
+    marked = !a ? b : !b ? a : selected - a.t < b.t - selected ? a : b;
+  }
+  for (const canvas of $$('.chart canvas')) {
+    const i = +canvas.dataset.axis, [lo, hi] = detail.ranges[i], [x, w, h] = prepare(canvas);
+    const px = t => LEFT + (t - from) / span * (w - LEFT), py = g => (hi - g) / (hi - lo) * (h - 18);
+    const dim = color('--dim', canvas), line = color(canvas.dataset.color, canvas);
+    x.fillStyle = x.strokeStyle = dim;
+    x.textBaseline = 'middle';
+    const gStep = [.5, 1, 2, 5].find(s => (hi - lo) / s <= 5) ?? 10;
+    for (let g = Math.ceil(lo / gStep) * gStep; g <= hi; g += gStep) {
+      x.globalAlpha = Math.abs(g) < 1e-9 ? .8 : .25;
+      x.fillRect(LEFT, py(g), w - LEFT, 1);
+      x.globalAlpha = 1;
+      x.fillText(oneDigit.format(g + 0), 0, Math.max(7, py(g)));
+    }
+    const tStep = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => s >= span / 5) ?? span / 5;
+    x.textAlign = 'center';
+    for (let t = Math.ceil(from / tStep) * tStep; t <= from + span; t += tStep) x.fillText(durationText(t), Math.min(w - 14, Math.max(LEFT + 10, px(t))), h - 6);
+    x.textAlign = 'left';
+    // Je Pixelspalte Minimum und Maximum, damit kurze Spitzen beim Ausdünnen nicht verschwinden.
+    x.save();
+    x.beginPath(); x.rect(LEFT, 0, w - LEFT, h - 18); x.clip();
+    x.strokeStyle = line;
+    x.lineWidth = 1.5;
+    x.lineJoin = 'round';
+    x.beginPath();
+    let segment = -1;
+    const end = Math.min(curve.length, indexAt(curve, from + span) + 1);
+    for (let k = Math.max(0, indexAt(curve, from) - 1); k < end;) {
+      const column = Math.floor(px(curve[k].t)), start = k;
+      let low = k, high = k;
+      while (k < end && curve[k].segment === curve[start].segment && Math.floor(px(curve[k].t)) === column) {
+        if (curve[k].v[i] < curve[low].v[i]) low = k;
+        if (curve[k].v[i] > curve[high].v[i]) high = k;
+        k += 1;
+      }
+      for (const p of [Math.min(low, high), Math.max(low, high)]) {
+        if (curve[p].segment !== segment) { segment = curve[p].segment; x.moveTo(px(curve[p].t), py(curve[p].v[i])); }
+        else x.lineTo(px(curve[p].t), py(curve[p].v[i]));
+      }
+    }
+    x.stroke();
+    if (marked) {
+      x.fillStyle = dim; x.fillRect(px(marked.t), 0, 1, h);
+      x.fillStyle = line; x.beginPath(); x.arc(px(marked.t), py(marked.v[i]), 4, 0, 7); x.fill();
+    }
+    x.restore();
+    canvas.parentElement.querySelector('span').textContent = marked
+      ? `${gText(marked.v[i], true)} G bei ${Math.floor(marked.t / 60)}:${(Math.floor(marked.t % 60 * 10) / 10).toFixed(1).padStart(4, '0').replace('.', ',')}` : '';
+  }
+}
+
+async function share(kind) {
+  const { meta, samples } = detail, d = new Date(meta.date), pad = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+  const name = `GMeter_${stamp}_${MODES[meta.mode].toLowerCase()}${meta.origin === 'demo' ? '_DEMO' : ''}.${kind}`;
+  const file = new File([core.exportSession(meta, samples, kind)], name, { type: kind === 'csv' ? 'text/csv' : 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); } catch (error) { if (error.name === 'AbortError') return; }
+  }
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+// MARK: Bedienung
+
+for (const tab of $$('nav button')) tab.onclick = () => {
+  for (const other of $$('nav button')) { if (other === tab) other.setAttribute('aria-current', 'page'); else other.removeAttribute('aria-current'); $(`#${other.dataset.tab}`).hidden = other !== tab; }
+  scrollTo(0, 0);
+};
+$('#enable').onclick = enableSensor;
+for (const b of $$('.calibrate')) b.onclick = openCalibration;
+$('#mode').onchange = e => { mode = e.target.value; store('mode', mode); resetDisplay(); render(); };
+$('#awake').onchange = e => { keepAwake = e.target.checked; store('keepAwake', keepAwake); updateWakeLock(); };
+$('#reset').onclick = $('#driveReset').onclick = () => { analyzer = new core.SessionAnalyzer(); };
+$('#start').onclick = () => { if (safetyConfirmed) startRecording(); else { $('#safety').returnValue = ''; $('#safety').showModal(); } };
+$('#safety').onclose = () => { if ($('#safety').returnValue === 'ok') { safetyConfirmed = true; startRecording(); } };
+$('#pause').onclick = togglePause;
+
+// Stopp erst nach 1 s Halten. Tastatur und Bedienungshilfen lösen einen Klick ohne Zeiger aus und stoppen direkt.
+const stop = $('#stop');
+let hold = null;
+const release = () => { clearTimeout(hold?.timer); hold = null; stop.classList.remove('holding'); };
+stop.onpointerdown = e => {
+  release();
+  stop.setPointerCapture(e.pointerId);
+  stop.classList.add('holding');
+  hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { release(); stopRecording(); }, 1000) };
+};
+stop.onpointermove = e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 60) release(); };
+stop.onpointerup = stop.onpointercancel = release;
+stop.onclick = e => { if (e.detail === 0) stopRecording(); };
+$('#drive').oncontextmenu = e => e.preventDefault();
+
+$('#closeResult').onclick = () => { $('#result').hidden = true; message(''); };
+$('#showCurves').onclick = () => openDetail(finished);
+$('#list').onclick = e => { const id = e.target.closest('[data-id]')?.dataset.id; if (id) openDetail(sessions.find(s => s.id === id)); };
+$('#closeDetail').onclick = () => { $('#detail').hidden = true; detail = null; };
+$('#delete').onclick = async () => {
+  if (!confirm('Session löschen? Die Aufnahme lässt sich danach nicht wiederherstellen.')) return;
+  try { await deleteSession(detail.meta.id); } catch (error) { message(`Löschen fehlgeschlagen: ${error.message}`); }
+  $('#detail').hidden = $('#result').hidden = true;
+  detail = null;
+  reloadSessions();
+};
+for (const b of $$('[data-export]')) b.onclick = () => share(b.dataset.export);
+for (const input of $$('[name=window]')) input.onchange = () => {
+  detail.window = input.value ? +input.value : null;
+  // Um den angetippten Zeitpunkt herum vergrößern.
+  const from = detail.selected === null ? detail.position : detail.selected - visible() / 2;
+  detail.position = Math.max(0, Math.min(from, detail.total - visible()));
+  drawCharts();
+};
+$('#position').oninput = e => { detail.position = +e.target.value; drawCharts(); };
+for (const canvas of $$('.chart canvas')) canvas.onclick = e => {
+  detail.selected = detail.position + (e.offsetX - LEFT) / (canvas.clientWidth - LEFT) * visible();
+  drawCharts();
+};
+addEventListener('resize', drawCharts);
+
+// MARK: Start
+
+for (const b of $$('.demo, .demo-note')) if (DEMO) b.hidden = false;
+render();
+requestAnimationFrame(frame);
+(async () => {
+  const recover = async lock => {
+    if (!lock) return; // Ein anderer Tab nimmt gerade auf.
+    const open = (await transaction('readonly', m => done(m.getAll()))).filter(m => m.status === 'recording');
+    for (const meta of open) await finalize(meta, 'recovered');
+    if (open.length) message(open.length === 1 ? 'Eine unterbrochene Aufnahme wurde wiederhergestellt.' : `${open.length} unterbrochene Aufnahmen wurden wiederhergestellt.`);
+  };
+  try {
+    await (navigator.locks ? navigator.locks.request('gmeter', { ifAvailable: true }, recover) : recover(true));
+  } catch (error) { message(`Unterbrochene Aufnahme nicht abgeschlossen: ${error.message} Lösche GMeter nicht.`); }
+  await reloadSessions();
+  state = 'idle';
+  render();
+})();
+if ('serviceWorker' in navigator && !DEMO) {
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(r => r.active.postMessage('refresh')).catch(() => {});
+}

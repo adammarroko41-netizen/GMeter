@@ -57,6 +57,17 @@ In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt de
 - **App-Abbruch:** Messwerte werden etwa jede halbe Sekunde gesichert. Beim nächsten Start stellt GMeter die Aufnahme wieder her.
 - **Hitze:** In der Sonne hinter der Scheibe kann das iPhone das Display dimmen oder abschalten.
 
+## Web-App
+
+`web/` enthält GMeter als Web-App: gleiche Rechnung und Abläufe, aber ohne Sideloading, Apple-ID und 7-Tage-Limit.
+
+1. <https://adammarroko41-netizen.github.io/GMeter/> auf dem iPhone in Safari öffnen, **Teilen → Zum Home-Bildschirm**, und GMeter von dort starten.
+2. **Sensor einschalten** antippen und den Zugriff erlauben. Das ist nach jedem Öffnen nötig.
+
+Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
+
+Vor der ersten echten Fahrt im Stand prüfen: nullen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
+
 ## Mit Xcode installieren
 
 Gebaut mit Xcode 27, das Projekt braucht mindestens Xcode 16.
@@ -122,9 +133,13 @@ Mit bezahltem Entwickler-Account hält die Signatur bis zu einem Jahr. GMeter br
 
 ```bash
 swift test --package-path Packages/GMeterCore
+node --test web/core.test.mjs
+python3 -m http.server 8123 --directory web   # http://localhost:8123/?demo spielt eine erfundene Fahrt
 ```
 
 - `Packages/GMeterCore`: Rechnung, Kalibrierung, Filter, Speicherung und Export, ohne CoreMotion.
 - `GMeter`: App mit CoreMotion und SwiftUI.
+- `web`: Web-App ohne Abhängigkeiten. `core.js` ist die Rechnung aus `GMeterCore`, Änderungen immer in beiden nachziehen.
 - Im Simulator gibt es keinen Bewegungssensor. Dort läuft eine erfundene Fahrt, überall mit **DEMO** markiert. In der iPhone-Version ist sie nicht enthalten.
+- Web-App veröffentlichen (nach dem Commit): `git subtree push --prefix web origin gh-pages`. GitHub Pages liefert den Branch `gh-pages` aus.
 - [Entwurf](docs/superpowers/specs/2026-12-25-gmeter-design.md) und [Umsetzungsplan](docs/superpowers/plans/2026-12-25-gmeter.md)
