@@ -3,6 +3,7 @@ import SwiftUI
 
 struct LiveView: View {
     @Environment(MeasurementModel.self) private var model
+    @Environment(\.verticalSizeClass) private var height
     @State private var isCalibrating = false
     @State private var isConfirmingSafety = false
     /// Gilt bis zum nächsten App-Start.
@@ -32,9 +33,13 @@ struct LiveView: View {
                     }
                     .padding(.vertical, 60)
                 } else {
-                    GForceCircle(current: model.current, peaks: model.livePeaks)
-                        .containerRelativeFrame(.vertical) { height, _ in min(300, height * 0.45) }
-                    values
+                    let isLandscape = height == .compact
+                    let layout = isLandscape ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 12))
+                    layout {
+                        GForceCircle(current: model.current, peaks: model.livePeaks)
+                            .containerRelativeFrame(.vertical) { height, _ in min(300, height * (isLandscape ? 0.8 : 0.45)) }
+                        values
+                    }
                 }
             }
             .padding(.horizontal)
@@ -43,6 +48,10 @@ struct LiveView: View {
         // Darüber passen Kreis, Werte und Knöpfe nicht mehr zusammen auf den Bildschirm.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .sheet(isPresented: $isCalibrating) { CalibrationView() }
+        .fullScreenCover(isPresented: .init(get: { model.isDriving }, set: { _ in })) {
+            // Ein Vollbild für beides, damit zwischen Fahrt und Ergebnis nichts aufblitzt.
+            if let meta = model.finished { ResultView(meta: meta) } else { DriveView() }
+        }
         .alert("Handy sicher fixiert?", isPresented: $isConfirmingSafety) {
             Button("Ja, Aufnahme starten") {
                 hasConfirmedSafety = true
@@ -59,14 +68,8 @@ struct LiveView: View {
             Text("GMeter").font(.title2.bold())
             if model.isDemo { DemoBadge() }
             Spacer()
-            switch model.state {
-            case .recording: Label(durationText(model.elapsed), systemImage: "record.circle.fill").foregroundStyle(.red)
-            case .paused: Label(durationText(model.elapsed), systemImage: "pause.circle.fill").foregroundStyle(.orange)
-            case .busy: ProgressView()
-            case .idle: EmptyView()
-            }
+            if model.state == .busy { ProgressView() }
         }
-        .font(.title3.monospacedDigit())
         .padding(.top, 8)
     }
 
@@ -121,25 +124,12 @@ struct LiveView: View {
     private var controls: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                switch model.state {
-                case .idle, .busy:
-                    Button {
-                        if hasConfirmedSafety { model.startRecording() } else { isConfirmingSafety = true }
-                    } label: { Label("Start", systemImage: "record.circle").frame(maxWidth: .infinity) }
-                        .tint(.red)
-                        .disabled(model.state == .busy || model.calibration == nil || !model.isSensorAvailable)
-                case .recording, .paused:
-                    if model.state == .recording {
-                        Button { model.pause() } label: { Label("Pause", systemImage: "pause.fill").frame(maxWidth: .infinity) }
-                            .tint(.orange)
-                    } else {
-                        Button { model.resume() } label: { Label("Weiter", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                            .tint(.green)
-                    }
-                    Button { model.stopRecording() } label: { Label("Stopp", systemImage: "stop.fill").frame(maxWidth: .infinity) }
-                        .tint(.red)
-                }
-                Button { model.resetPeaks() } label: { Label("Peaks", systemImage: "arrow.counterclockwise") }
+                Button {
+                    if hasConfirmedSafety { model.startRecording() } else { isConfirmingSafety = true }
+                } label: { Label("Start", systemImage: "record.circle").frame(maxWidth: .infinity) }
+                    .tint(.red)
+                    .disabled(model.state != .idle || model.calibration == nil || !model.isSensorAvailable)
+                Button { model.resetPeaks() } label: { Label("Zurücksetzen", systemImage: "arrow.counterclockwise") }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Peaks zurücksetzen")
                     .disabled(model.calibration == nil)

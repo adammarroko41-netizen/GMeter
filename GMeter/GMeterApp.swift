@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct GMeterApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = MeasurementModel()
     @Environment(\.scenePhase) private var scenePhase
 

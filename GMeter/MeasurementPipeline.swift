@@ -9,6 +9,8 @@ final class MeasurementPipeline: @unchecked Sendable {
         var elapsed = 0.0
         var measuredRate = 0.0
         var captureProgress = 0.0
+        /// Das Handy sitzt gerade nicht mehr so wie beim Nullen.
+        var mountMoved = false
     }
 
     private enum Capture {
@@ -27,6 +29,7 @@ final class MeasurementPipeline: @unchecked Sendable {
     private var filter = LowPassFilter()
     private var analyzer = SessionAnalyzer()
     private var recorder: SessionRecorder?
+    private var mountMonitor: MountMonitor?
     private var isInterrupted = false
     private var lastRecordedTime: Double?
     private var capture: (kind: Capture, done: CheckedContinuation<Vec3, Error>)?
@@ -63,6 +66,9 @@ final class MeasurementPipeline: @unchecked Sendable {
     func startRecording(mode: RideMode, origin: SampleOrigin, rate: Double, calibration: Calibration) throws {
         try queue.sync {
             recorder = try store.startRecording(mode: mode, origin: origin, sampleRate: rate, calibration: calibration, date: .now)
+            // In der Achterbahn gehört jede Lage zur Fahrt.
+            mountMonitor = mode == .coaster ? nil : MountMonitor(up: calibration.up)
+            snapshot.mountMoved = false
             isInterrupted = false
             lastRecordedTime = nil
             snapshot.elapsed = 0
@@ -85,12 +91,15 @@ final class MeasurementPipeline: @unchecked Sendable {
         }
     }
 
-    /// Liefert einen Schreibfehler, wenn die letzten Messwerte fehlen.
-    func finishRecording() async throws -> Error? {
+    /// Liefert die Session und einen Schreibfehler, wenn die letzten Messwerte fehlen.
+    func finishRecording() async throws -> (meta: SessionMeta?, lost: Error?) {
         try await perform { [self] in
-            defer { recorder = nil }
-            _ = try recorder?.finish()
-            return recorder?.writeError
+            defer {
+                recorder = nil
+                mountMonitor = nil
+                snapshot.mountMoved = false
+            }
+            return (try recorder?.finish(), recorder?.writeError)
         }
     }
 
@@ -178,7 +187,11 @@ final class MeasurementPipeline: @unchecked Sendable {
 
         if let recorder, !isInterrupted {
             do {
-                let time = try recorder.append(sample).time
+                let recorded = try recorder.append(sample)
+                let time = recorded.time
+                // Ungültige Messwerte kommen mit alter Zeit zurück und werden nicht gespeichert.
+                if lastRecordedTime.map({ time > $0 }) ?? true { mountMonitor?.add(recorded) }
+                snapshot.mountMoved = mountMonitor?.movement?.returned == false
                 if let last = lastRecordedTime, time - last <= gapThreshold { snapshot.elapsed += time - last }
                 lastRecordedTime = time
             } catch {

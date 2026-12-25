@@ -13,6 +13,11 @@ final class MeasurementModel {
     private(set) var measuredRate = 0.0
     private(set) var elapsed = 0.0
     private(set) var captureProgress = 0.0
+    private(set) var isMountMoved = false
+    /// Vollbild mit Fahransicht und danach Ergebnis.
+    private(set) var isDriving = false
+    /// Die eben gespeicherte Session, solange ihr Ergebnis gezeigt wird.
+    private(set) var finished: SessionMeta?
     private(set) var calibration: Calibration?
     private(set) var sessions: [SessionMeta] = []
     /// Lesbar, aber noch nicht abgeschlossen, etwa wegen vollen Speichers.
@@ -74,6 +79,7 @@ final class MeasurementModel {
         elapsed = s.elapsed
         if measuredRate != s.measuredRate { measuredRate = s.measuredRate }
         if captureProgress != s.captureProgress { captureProgress = s.captureProgress }
+        if isMountMoved != s.mountMoved { isMountMoved = s.mountMoved }
     }
 
     private func fail(_ error: Error) {
@@ -100,7 +106,10 @@ final class MeasurementModel {
         do {
             try pipeline.startRecording(mode: mode, origin: source.origin, rate: sampleRate, calibration: calibration)
             message = nil
+            finished = nil
             state = .recording
+            isDriving = true
+            AppDelegate.lockOrientation()
         } catch {
             message = "Aufnahme nicht möglich: \(error.localizedDescription)"
         }
@@ -121,20 +130,31 @@ final class MeasurementModel {
 
     func stopRecording() { stopRecording(because: nil) }
 
+    /// Schließt das Ergebnis.
+    func closeDrive() {
+        guard state == .idle else { return }
+        isDriving = false
+        finished = nil
+        message = nil
+    }
+
     private func stopRecording(because reason: String?) {
         guard state == .recording || state == .paused else { return }
         state = .busy
         interruptedAt = nil
+        AppDelegate.unlockOrientation()
         Task {
             do {
-                let lost = try await pipeline.finishRecording()
+                let (meta, lost) = try await pipeline.finishRecording()
                 message = reason ?? lost.map { "Gespeichert, aber die letzten Messwerte fehlen: \($0.localizedDescription)" }
-                    ?? "Session gespeichert."
+                finished = meta
+                isDriving = meta != nil
                 reloadSessions()
             } catch {
                 await recover()
                 message = [reason, "Speichern unvollständig: \(error.localizedDescription)", unfinishedText]
                     .compactMap { $0 }.joined(separator: " ")
+                isDriving = false
             }
             state = .idle
         }

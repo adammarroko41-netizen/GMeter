@@ -20,6 +20,8 @@ struct SessionDetailView: View {
 
     @Environment(MeasurementModel.self) private var model
     @State private var curves: [Curve]?
+    /// Für Sessions aus Versionen ohne Gesamt-G nachgerechnet.
+    @State private var recomputed: SessionSummary?
     @State private var errorText: String?
     /// Sichtbarer Ausschnitt in Sekunden, `nil` zeigt alles.
     @State private var window: Double?
@@ -77,6 +79,12 @@ struct SessionDetailView: View {
                     Text("Gehalten")
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                GridRow {
+                    rowName("Gesamt", .primary)
+                    combinedCell(\.peak)
+                    combinedCell(\.held)
+                }
+                .accessibilityElement(children: .combine)
                 row("Beschleunigen", \.accelerating, .accelerating)
                 row("Bremsen", \.braking, .braking)
                 row("Links", \.left, .turnLeft)
@@ -87,22 +95,30 @@ struct SessionDetailView: View {
         } header: {
             Text("Größte Werte")
         } footer: {
-            Text("Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen."
+            Text("Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen."
                 + (meta.mode == .coaster ? " Vertikal enthält die Schwerkraft, im Stand 1 G." : ""))
         }
     }
 
     private func row(_ name: String, _ key: KeyPath<DirectionValues, Double>, _ color: Color, signed: Bool = false) -> some View {
         GridRow {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 9)
-                Text(name)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            rowName(name, color)
             cell(meta.summary.peak[keyPath: key], signed)
             cell(meta.summary.held[keyPath: key], signed)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func rowName(_ name: String, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 9)
+            Text(name)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func combinedCell(_ kind: KeyPath<SessionSummary, DirectionValues>) -> some View {
+        if let g = (recomputed ?? meta.summary)[keyPath: kind].combined { cell(g, false) } else { Text("–") }
     }
 
     private func cell(_ g: Double, _ signed: Bool) -> some View {
@@ -236,9 +252,14 @@ struct SessionDetailView: View {
         do {
             let samples = try await model.samples(for: meta.id)
             curves = await Self.makeCurves(samples, meta: meta)
+            if meta.summary.held.combined == nil { recomputed = await Self.recompute(samples, meta: meta) }
         } catch {
             errorText = error.localizedDescription
         }
+    }
+
+    nonisolated private static func recompute(_ samples: [MotionSample], meta: SessionMeta) async -> SessionSummary {
+        analyze(samples, calibration: meta.calibration, mode: meta.mode)
     }
 
     nonisolated private static func makeCurves(_ samples: [MotionSample], meta: SessionMeta) async -> [Curve] {
