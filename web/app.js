@@ -7,6 +7,8 @@ const DIRECTIONS = [['Beschleunigen', 'accelerating', '--green', '↑'], ['Brems
 /** `?demo` spielt erfundene Werte ab, zum Ausprobieren ohne Sensor. Immer sichtbar als DEMO markiert. */
 const DEMO = new URLSearchParams(location.search).has('demo');
 const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+/** Nutzertexte für `innerHTML` entschärfen. */
+const esc = text => String(text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const KEY = DEMO ? 'demo-calibration' : 'calibration'; // Erfundene Montage nie für echte Fahrten verwenden.
 
@@ -37,34 +39,51 @@ function message(text) {
   }
 }
 
-// MARK: Speicher (IndexedDB): `meta` je Session, `chunks` mit je etwa 0,5 s Messwerten
+// MARK: Speicher (IndexedDB): `meta` je Session, `chunks` mit je etwa 0,5 s Messwerten und Tempo, `cars`
 
 const done = request => new Promise((ok, fail) => { request.onsuccess = () => ok(request.result); request.onerror = () => fail(request.error); });
 const database = new Promise((ok, fail) => {
-  const open = indexedDB.open('gmeter', 1);
-  open.onupgradeneeded = () => {
-    open.result.createObjectStore('meta', { keyPath: 'id' });
-    open.result.createObjectStore('chunks', { autoIncrement: true }).createIndex('session', 'session');
+  const open = indexedDB.open('gmeter', 2);
+  open.onupgradeneeded = e => {
+    if (e.oldVersion < 1) {
+      open.result.createObjectStore('meta', { keyPath: 'id' });
+      open.result.createObjectStore('chunks', { autoIncrement: true }).createIndex('session', 'session');
+    }
+    if (e.oldVersion < 2) open.result.createObjectStore('cars', { keyPath: 'id' });
   };
-  open.onsuccess = () => ok(open.result);
+  open.onblocked = () => message('Schließ GMeter in den anderen Tabs.');
+  open.onsuccess = () => {
+    open.result.onversionchange = () => open.result.close(); // Eine neuere Version in einem anderen Tab nicht blockieren.
+    ok(open.result);
+  };
   open.onerror = () => fail(open.error);
 });
 database.catch(() => {}); // Der erste Zugriff meldet den Fehler.
 async function transaction(mode, work) {
-  const tx = (await database).transaction(['meta', 'chunks'], mode);
+  const tx = (await database).transaction(['meta', 'chunks', 'cars'], mode);
   const finished = new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = tx.onerror = () => fail(tx.error ?? new Error('Speichern abgebrochen')); });
-  const [result] = await Promise.all([work(tx.objectStore('meta'), tx.objectStore('chunks')), finished]);
+  const [result] = await Promise.all([work(tx.objectStore('meta'), tx.objectStore('chunks'), tx.objectStore('cars')), finished]);
   return result;
 }
 const saveMeta = meta => transaction('readwrite', m => done(m.put(meta)));
-const loadSamples = async id => (await transaction('readonly', (_, c) => done(c.index('session').getAll(id)))).flatMap(({ data }) =>
-  Array.from({ length: data.length / 7 }, (_, i) => ({ t: data[7 * i], u: [...data.subarray(7 * i + 1, 7 * i + 4)], g: [...data.subarray(7 * i + 4, 7 * i + 7)] })));
+/** Messwerte und Tempo einer Session. Bei automatischen Fahrten ohne den Stillstand nach dem Ende. */
+async function loadSession(meta) {
+  const chunks = await transaction('readonly', (_, c) => done(c.index('session').getAll(meta.id)));
+  const end = meta.run?.end ?? Infinity;
+  const samples = chunks.flatMap(({ data }) =>
+    Array.from({ length: data.length / 7 }, (_, i) => ({ t: data[7 * i], u: [...data.subarray(7 * i + 1, 7 * i + 4)], g: [...data.subarray(7 * i + 4, 7 * i + 7)] })));
+  const speed = chunks.flatMap(({ speed: s = [] }) => Array.from({ length: s.length / 2 }, (_, i) => [s[2 * i], s[2 * i + 1]]));
+  return { samples: samples.filter(s => s.t <= end), speed: speed.filter(([t]) => t <= end).sort((a, b) => a[0] - b[0]) };
+}
+const listCars = async () => (await transaction('readonly', (_, __, cars) => done(cars.getAll()))).sort((a, b) => a.model.localeCompare(b.model, 'de'));
+const saveCar = car => transaction('readwrite', (_, __, cars) => done(cars.put(car)));
+const deleteCar = id => transaction('readwrite', (_, __, cars) => done(cars.delete(id)));
 const deleteSession = id => transaction('readwrite', async (m, c) => {
   m.delete(id);
   for (const key of await done(c.index('session').getAllKeys(id))) c.delete(key);
 });
 async function finalize(meta, status) {
-  const finished = { ...meta, status, summary: core.analyze(await loadSamples(meta.id), meta.calibration, meta.mode) };
+  const finished = { ...meta, status, summary: core.analyze((await loadSession(meta)).samples, meta.calibration, meta.mode) };
   await saveMeta(finished);
   return finished;
 }
@@ -522,11 +541,11 @@ async function openDetail(meta) {
   $('#detail').scrollTop = 0;
   const own = detail;
   try {
-    const samples = await loadSamples(meta.id);
+    const { samples, speed } = await loadSession(meta);
     if (detail !== own) return;
     const curve = core.makeCurve(samples, meta.calibration, meta.mode);
     const ranges = [0, 1, 2].map(i => curve.reduce(([lo, hi], p) => [Math.min(lo, p.v[i]), Math.max(hi, p.v[i])], [-.5, .5]).map(x => x * 1.05));
-    Object.assign(detail, { samples, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
+    Object.assign(detail, { samples, speed, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
     for (const b of $$('[data-export]')) b.disabled = !samples.length;
     $('[name=window][value=""]').checked = true;
     $('#charts').hidden = curve.length < 2;
@@ -617,6 +636,47 @@ async function share(kind) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
+// MARK: Autos
+
+const DRIVES = { front: 'Frontantrieb', rear: 'Heckantrieb', all: 'Allrad' };
+const TIRES = { summer: 'Sommerreifen', winter: 'Winterreifen' };
+const numberOf = input => (input.value === '' ? null : +input.value);
+let cars = [], editedCar = null;
+
+async function reloadCars() {
+  try { cars = await listCars(); } catch (error) { message(`Autos nicht lesbar: ${error.message}`); }
+  $('#cars').innerHTML = cars.map(c => `<button class="line" data-car="${esc(c.id)}"><span>${esc(c.model)}</span>
+    <span>${esc([c.ps && `${c.ps} PS`, DRIVES[c.drive]].filter(Boolean).join(' · '))}</span></button>`).join('');
+}
+function openCar(car) {
+  editedCar = car;
+  const f = $('#carForm').elements;
+  for (const key of ['model', 'engine', 'ps', 'tank', 'mass']) f[key].value = car?.[key] ?? '';
+  f.drive.value = car?.drive ?? 'front';
+  f.tires.value = car?.tires ?? 'summer';
+  f.fuel.value = car?.fuel ?? 'petrol';
+  $('#deleteCar').hidden = !car;
+  $('#carDialog').showModal();
+}
+$('#carForm').onsubmit = async e => {
+  if (e.submitter?.value !== 'ok') return;
+  const f = $('#carForm').elements;
+  const car = { id: editedCar?.id ?? crypto.randomUUID(), model: f.model.value.trim(), engine: f.engine.value.trim(), ps: numberOf(f.ps),
+    drive: f.drive.value, tires: f.tires.value, fuel: f.fuel.value, tank: numberOf(f.tank), mass: numberOf(f.mass) };
+  try { await saveCar(car); } catch (error) { message(`Auto nicht gespeichert: ${error.message}`); }
+  reloadCars();
+};
+$('#cars').onclick = e => { const id = e.target.closest('[data-car]')?.dataset.car; if (id) openCar(cars.find(c => c.id === id)); };
+$('#addCar').onclick = () => openCar(null);
+$('#deleteCar').onclick = async () => {
+  if (!confirm('Auto löschen? Gespeicherte Fahrten behalten ihre Angaben.')) return;
+  try { await deleteCar(editedCar.id); } catch (error) { message(`Löschen fehlgeschlagen: ${error.message}`); }
+  $('#carDialog').close();
+  reloadCars();
+};
+$('#driver').value = stored('driver', '');
+$('#driver').onchange = e => store('driver', e.target.value.trim());
+
 // MARK: Bedienung
 
 for (const tab of $$('nav button')) tab.onclick = () => {
@@ -689,6 +749,7 @@ requestAnimationFrame(frame);
     await (navigator.locks ? navigator.locks.request('gmeter', { ifAvailable: true }, recover) : recover(true));
   } catch (error) { message(`Unterbrochene Aufnahme nicht abgeschlossen: ${error.message} Lösche GMeter nicht.`); }
   await reloadSessions();
+  await reloadCars();
   state = 'idle';
   render();
 })();

@@ -61,6 +61,12 @@
     <button class="line link calibrate">Montage nullen</button>
   </div>
   <p class="hint">Gilt, solange das Handy unverändert in der Halterung sitzt.</p>
+  <h3>Fahrer und Autos</h3>
+  <div class="card">
+    <label class="line"><span>Fahrername</span><input id="driver" maxlength="40" autocomplete="off" placeholder="Name"></label>
+    <div id="cars"></div>
+    <button class="line link" id="addCar">Auto hinzufügen</button>
+  </div>
   <h3>Messung</h3>
   <div class="card">
     <div class="line"><span>Abtastrate</span><span id="rate"></span></div>
@@ -131,6 +137,23 @@
   <form method="dialog" class="buttons stacked">
     <button class="primary" value="ok">Ja, Aufnahme starten</button><button value="cancel">Abbrechen</button>
   </form>
+</dialog>
+
+<dialog id="carDialog">
+  <form method="dialog" id="carForm">
+    <h2>Auto</h2>
+    <label class="line"><span>Modell</span><input name="model" required pattern=".*\S.*" maxlength="60" autocomplete="off"></label>
+    <label class="line"><span>Motor</span><input name="engine" maxlength="60" autocomplete="off"></label>
+    <label class="line"><span>PS</span><input name="ps" type="number" inputmode="numeric" min="1" max="3000"></label>
+    <label class="line"><span>Antrieb</span><select name="drive"><option value="front">Front</option><option value="rear">Heck</option><option value="all">Allrad</option></select></label>
+    <label class="line"><span>Reifen</span><select name="tires"><option value="summer">Sommer</option><option value="winter">Winter</option></select></label>
+    <label class="line"><span>Kraftstoff</span><select name="fuel"><option value="petrol">Benzin</option><option value="diesel">Diesel</option><option value="electric">Elektro</option></select></label>
+    <label class="line"><span>Tank in Litern</span><input name="tank" type="number" inputmode="numeric" min="0" max="200"></label>
+    <label class="line"><span>Gewicht in kg</span><input name="mass" type="number" inputmode="numeric" min="200" max="5000"></label>
+    <p class="hint">Fahrzeugschein, Feld G. Fahrer mit 75 kg und 90 % Tank sind schon enthalten.</p>
+    <div class="buttons stacked"><button class="primary" value="ok">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
+  </form>
+  <button class="danger" id="deleteCar">Auto löschen</button>
 </dialog>
 
 <dialog id="calibration">
