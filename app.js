@@ -273,7 +273,7 @@ function beginRecording(run, samples, release, detector = null) {
     sampleRate: Math.round(rate), calibration, status: 'recording', summary: new core.SessionAnalyzer().summary, ...(run && { run }) };
   resetDisplay();
   recording = { meta, clock: new core.RecordingClock(), monitor: mode === 'coaster' ? null : new core.MountMonitor(core.normalize(calibration.restForce)),
-    detector, buffer: [], speed: [], lastFlush: 0, elapsed: 0, last: null, sensorLast: 0, interrupted: false, writes: Promise.resolve(), error: null, release };
+    detector, buffer: [], speed: detector && gps === 'on' ? [0, 0] : [], lastFlush: 0, elapsed: 0, last: null, sensorLast: 0, interrupted: false, writes: Promise.resolve(), error: null, release };
   write(() => saveMeta(meta));
   finished = null;
   message('');
