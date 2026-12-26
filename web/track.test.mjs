@@ -1,0 +1,120 @@
+// Ausführen: node --test web/*.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RunDetector, restNoise } from './track.js';
+
+/** Aufrecht montiertes Handy, Rückseite nach vorn. `parts`: [Dauer, längs, quer, Rauschen]. */
+function drive(parts, start = 0, hz = 60) {
+  let seed = 1, t = start;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 2 - 1; };
+  return parts.flatMap(([seconds, long, lat = 0, noise = 0.003]) => Array.from({ length: Math.round(seconds * hz) }, () => {
+    const at = v => (typeof v === 'function' ? v(t) : v) + random() * noise;
+    const s = { t, u: [-at(lat), -random() * noise, at(long)], g: [0, -1, 0] };
+    t += 1 / hz;
+    return s;
+  }));
+}
+const detector = () => new RunDetector({ restForce: [0, 1, 0], noise: 0.003 });
+/** Speist Messwerte und je Sekunde das Tempo ein. */
+function run(d, samples, speedAt = () => null) {
+  const events = [];
+  let next = samples[0].t;
+  for (const s of samples) {
+    if (s.t >= next) {
+      const v = speedAt(s.t);
+      if (v !== null) d.addSpeed(s.t, v);
+      next += 1;
+    }
+    const e = d.add(s);
+    if (e) events.push({ ...e, detectedAt: s.t });
+  }
+  return events;
+}
+const near = (a, b, eps) => assert.ok(Math.abs(a - b) <= eps, `${a} statt ${b} ± ${eps}`);
+const types = events => events.map(e => e.type);
+const standing = t => (t >= 30 ? 0 : 15);
+/** 3 s Stand, Fahrt, Bremsen, Stand ab t = 30. */
+const lap = [[3, 0], [4, 0.4, 0, 0.03], [20, 0, 0.6, 0.05], [3, -0.6, 0, 0.05]];
+
+test('Ruhewert ist die Streuung im Stand', () => {
+  near(restNoise(drive([[2, 0, 0, 0]])), 0, 1e-9);
+  near(restNoise(drive([[2, t => (Math.round(t * 60) % 2 ? 0.02 : -0.02), 0, 0]])), 0.02, 1e-3);
+});
+
+test('Hartes Anfahren startet beim Beginn der Bewegung', () => {
+  const [e, ...rest] = run(detector(), drive([[3, 0], [3, 0.4]]));
+  assert.equal(e.type, 'start');
+  near(e.samples[0].t, 3, 0.2);
+  near(e.samples.at(-1).t, e.detectedAt, 1e-9);
+  assert.equal(rest.length, 0);
+});
+
+test('Sanftes Anfahren startet', () => {
+  const events = run(detector(), drive([[3, 0], [4, 0.1]]));
+  assert.deepEqual(types(events), ['start']);
+  near(events[0].samples[0].t, 3, 0.3);
+});
+
+test('Sehr sanftes Anrollen startet spätestens durch GPS', () => {
+  const events = run(detector(), drive([[3, 0], [6, 0.06]]), t => Math.max(0, t - 3) * 0.6);
+  assert.deepEqual(types(events), ['start']);
+  assert.ok(events[0].samples[0].t >= 2.9);
+});
+
+test('Türenschlagen startet nicht', () => {
+  assert.deepEqual(run(detector(), drive([[3, 0], [0.5, t => 0.3 * Math.sin(2 * Math.PI * 8 * t)], [5, 0]])), []);
+});
+
+test('Stillstand stoppt und wird zurückdatiert', () => {
+  const events = run(detector(), drive([...lap, [6, 0]]), standing);
+  assert.deepEqual(types(events), ['start', 'stop']);
+  near(events[1].at, 30, 0.3);
+  assert.ok(events[1].detectedAt >= 33 - 0.3);
+});
+
+test('Gleichmäßige Fahrt stoppt nicht', () => {
+  assert.deepEqual(types(run(detector(), drive([[3, 0], [4, 0.4], [30, 0, 0, 0]]), () => 20)), ['start']);
+});
+
+test('Gleichmäßiges Rollen vor dem Halt zählt noch zur Fahrt', () => {
+  const events = run(detector(), drive([[3, 0], [4, 0.4], [23, 0, 0, 0.001], [6, 0, 0, 0.001]]), t => (t >= 30 ? 0 : 3));
+  near(events[1].at, 30, 1.1); // Tempo kommt nur einmal je Sekunde
+});
+
+test('Stand am Hang stoppt', () => {
+  assert.deepEqual(types(run(detector(), drive([...lap, [6, 0.1]]), standing)), ['start', 'stop']);
+});
+
+test('Ohne aktuelles Tempo kein Stopp', () => {
+  assert.deepEqual(types(run(detector(), drive([...lap, [10, 0]]), t => (t < 28.5 ? 15 : t < 29.5 ? 0 : null))), ['start']);
+  assert.deepEqual(types(run(detector(), drive([...lap, [10, 0]]))), ['start']);
+});
+
+test('Kein Stopp in den ersten 5 s', () => {
+  const events = run(detector(), drive([[3, 0], [1, 0.4], [1, -0.4], [8, 0]]), t => (t >= 5 ? 0 : 3));
+  assert.ok(events[1].detectedAt >= events[0].samples[0].t + 5);
+});
+
+test('Lücke beim Warten ist kein Start', () => {
+  const d = detector();
+  // Vor der Lücke beginnt eine Bewegung, danach steht das Auto.
+  assert.deepEqual(run(d, [...drive([[3, 0], [0.3, 0.3]]), ...drive([[5, 0]], 13.3)]), []);
+});
+
+test('Stopp von Hand zählt bis zum Beginn des Stillstands', () => {
+  const d = detector();
+  run(d, drive([...lap, [3, 0], [1, 0, 0, 0.2]]));
+  near(d.manualEnd(34), 30, 0.3);
+});
+
+test('Stopp von Hand mitten in der Fahrt gilt sofort', () => {
+  const d = detector();
+  run(d, drive([[3, 0], [4, 0.4, 0, 0.05], [13, 0, 0.6, 0.1]]));
+  assert.equal(d.manualEnd(20), 20);
+});
+
+test('Stopp von Hand kurz nach dem Start greift nicht auf den Stand davor zurück', () => {
+  const d = detector();
+  run(d, drive([[3, 0], [1.5, 0.4, 0, 0.05]]));
+  assert.equal(d.manualEnd(4.5), 4.5);
+});
