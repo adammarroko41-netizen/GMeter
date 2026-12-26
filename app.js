@@ -1,4 +1,5 @@
 import * as core from './core.js';
+import * as track from './track.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const MODES = { car: 'Auto', coaster: 'Achterbahn', other: 'Sonstiges' };
@@ -90,7 +91,7 @@ async function finalize(meta, status) {
 
 // MARK: Zustand
 
-let state = 'busy'; // idle, recording, paused, busy
+let state = 'busy'; // idle, armed, recording, paused, busy
 let sensor = 'off'; // off, on, missing
 let mode = stored('mode', 'car');
 let calibration = stored(KEY, null);
@@ -98,7 +99,10 @@ let keepAwake = stored('keepAwake', true);
 let sessions = [], finished = null, safetyConfirmed = false;
 
 let current = [0, 0, 0], filter, analyzer, capture = null;
-let recording = null; // { meta, clock, monitor, buffer, lastFlush, elapsed, last, interrupted, writes, error, release }
+let recording = null; // { meta, clock, monitor, detector, buffer, speed, lastFlush, elapsed, last, sensorLast, interrupted, writes, error, release }
+let armed = null; // { detector, release, error }: wartet auf das Losfahren
+let auto = stored('auto', false), autoConfirmed = false, lastSensorTime = 0;
+const isAuto = () => auto && mode === 'car';
 let interruptedAt = null, lastSampleAt = 0, rate = 0, rateWindow = { start: 0, count: 0 };
 
 function resetDisplay() {
@@ -110,6 +114,7 @@ resetDisplay();
 
 function process(s) {
   lastSampleAt = performance.now();
+  lastSensorTime = s.t;
   rateWindow.count += 1;
   const span = s.t - rateWindow.start;
   if (span >= 1 || span < 0) {
@@ -121,10 +126,17 @@ function process(s) {
   const v = core.axes(calibration, s, mode);
   current = filter.add(s.t, v);
   if (!recording?.interrupted) analyzer.add(s.t, v);
+  if (armed?.detector) {
+    const event = armed.detector.add(s);
+    if (event) startRun(event.samples);
+    return;
+  }
   if (!recording) return;
   // Auch in der Pause, denn dort rückt man das Handy zurecht.
   recording.monitor?.add(s);
-  if (!recording.interrupted) append(s);
+  if (recording.interrupted) return;
+  append(s);
+  if (recording.detector?.add(s)) { beep(true); stopRecording(); }
 }
 
 // MARK: Sensor
@@ -180,15 +192,24 @@ function showDemo(scene) { demoScene = scene; demoStart = performance.now(); }
 function startDemo() {
   showDemo('drive');
   lastSampleAt = performance.now();
+  // Für die automatische Fahrt: 3 s Stand, eine Runde, danach Bremsen bis zum Stillstand.
+  const run = [[3, 0, 0, 0], [7, .5, 0, 0], [8, -.7, 0, .05], [11, 0, 1.1, .1], [13, .4, 0, 0], [16, 0, -1, .1], [Infinity, -.8, 0, 0]];
+  let speed = 0, reportedAt = 0;
   const lap = [[2, 0, 0, 0], [5, .5, 0, 0], [6.5, -1, 0, .05], [10, 0, 1.2, .15], [12, .45, 0, -.1], [13, -.7, 0, 0], [16, 0, -1.1, .1], [18, .3, 0, 0]];
   let smooth = [0, 0, 0], last = performance.now();
   setInterval(() => {
     if (document.hidden) return;
     const now = performance.now(), dt = (now - last) / 1000, t = (now - demoStart) / 1000;
     last = now;
-    const target = demoScene === 'drive' ? lap.find(p => t % 18 < p[0]).slice(1) : demoScene === 'launch' ? [.3, 0, 0] : [0, 0, 0];
+    const target = demoScene === 'run' ? run.find(p => t < p[0]).slice(1) : demoScene === 'drive' ? lap.find(p => t % 18 < p[0]).slice(1) : demoScene === 'launch' ? [.3, 0, 0] : [0, 0, 0];
     smooth = smooth.map((x, i) => x + (target[i] - x) * (1 - Math.exp(-6 * dt)));
-    const still = demoScene === 'standstill', noise = still ? .003 : .03;
+    if (t < 3) speed = 0;
+    const parked = demoScene === 'run' && (t < 3 || (t > 16 && speed <= 0));
+    if (demoScene === 'run') {
+      if (parked) smooth = [0, 0, 0]; else speed = Math.max(0, speed + smooth[0] * core.G * dt);
+      if (now - reportedAt >= 1000) { reportedAt = now; addSpeed(now / 1000, speed); }
+    }
+    const still = demoScene === 'standstill' || parked, noise = still ? .003 : .03;
     const [f, r, u] = (still ? [0, 0, 0] : smooth).map(x => x + (Math.random() * 2 - 1) * noise);
     process({ t: now / 1000, u: [-r, -u, f], g: [0, -1, 0] });
   }, 1000 / 60);
@@ -198,11 +219,16 @@ function startDemo() {
 
 let wakeLock = null;
 async function updateWakeLock() {
-  const wanted = keepAwake && !document.hidden && (state === 'recording' || capture !== null);
+  const wanted = keepAwake && !document.hidden && (state === 'recording' || state === 'armed' || capture !== null);
   if (wanted && (!wakeLock || wakeLock.released)) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   else if (!wanted) { wakeLock?.release(); wakeLock = null; }
 }
 let audio = null;
+/** Nur nach einem Antippen erlaubt der Browser später Töne. */
+function unlockAudio() {
+  audio ??= window.AudioContext ? new AudioContext() : null;
+  audio?.resume();
+}
 function beep(ok) {
   if (!audio) return;
   const tone = audio.createOscillator();
@@ -214,34 +240,51 @@ function beep(ok) {
 
 // MARK: Aufnahme
 
+/** Verhindert, dass ein zweiter Tab diese Aufnahme als „abgebrochen“ rettet. */
+async function lockRecording() {
+  if (!navigator.locks) return () => {};
+  return new Promise((ok, fail) => navigator.locks.request('gmeter', { ifAvailable: true }, lock => {
+    if (!lock) return fail(new Error('GMeter nimmt schon in einem anderen Tab auf.'));
+    return new Promise(release => ok(release));
+  }).catch(fail));
+}
+
+/** Angaben zur Fahrt nach dem Schema `Run` aus dem Plan. `end` ist die Fahrzeit einer automatischen Fahrt. */
+const newRun = (automatic, trackName = '', car = null) => ({ auto: automatic, end: null, driver: stored('driver', ''), track: trackName, car,
+  fuelPercent: null, passengers: 0, load: 0, surface: 'dry', weight: null });
+
 async function startRecording() {
   if (state !== 'idle' || !calibration || sensor !== 'on') return;
   state = 'busy';
   render();
-  // Die Sperre verhindert, dass ein zweiter Tab diese Aufnahme als „abgebrochen“ rettet.
-  let release = () => {};
-  const locked = !navigator.locks || await new Promise(ok => navigator.locks.request('gmeter', { ifAvailable: true }, lock => {
-    ok(!!lock);
-    return lock && new Promise(r => { release = r; });
-  }));
   try {
-    if (!locked) throw new Error('GMeter nimmt schon in einem anderen Tab auf.');
-    const meta = { formatVersion: 1, id: crypto.randomUUID(), date: new Date().toISOString(), mode, origin: DEMO ? 'demo' : 'sensor',
-      sampleRate: Math.round(rate), calibration, status: 'recording', summary: new core.SessionAnalyzer().summary };
-    await saveMeta(meta);
-    resetDisplay();
-    recording = { meta, clock: new core.RecordingClock(), monitor: mode === 'coaster' ? null : new core.MountMonitor(core.normalize(calibration.restForce)),
-      buffer: [], lastFlush: 0, elapsed: 0, last: null, interrupted: false, writes: Promise.resolve(), error: null, release };
-    finished = null;
-    message('');
-    state = 'recording';
+    beginRecording(mode === 'car' ? newRun(false) : null, [], await lockRecording());
     if (document.hidden) interrupt();
   } catch (error) {
-    release();
     state = 'idle';
     message(`Aufnahme nicht möglich: ${error.message}`);
   }
   render();
+}
+
+/** Beginnt ohne Warten, damit beim automatischen Start kein Messwert verloren geht. */
+function beginRecording(run, samples, release, detector = null) {
+  const meta = { formatVersion: 1, id: crypto.randomUUID(), date: new Date().toISOString(), mode, origin: DEMO ? 'demo' : 'sensor',
+    sampleRate: Math.round(rate), calibration, status: 'recording', summary: new core.SessionAnalyzer().summary, ...(run && { run }) };
+  resetDisplay();
+  recording = { meta, clock: new core.RecordingClock(), monitor: mode === 'coaster' ? null : new core.MountMonitor(core.normalize(calibration.restForce)),
+    detector, buffer: [], speed: [], lastFlush: 0, elapsed: 0, last: null, sensorLast: 0, interrupted: false, writes: Promise.resolve(), error: null, release };
+  write(() => saveMeta(meta));
+  finished = null;
+  message('');
+  state = 'recording';
+  for (const s of samples) {
+    const v = core.axes(calibration, s, mode);
+    current = filter.add(s.t, v);
+    analyzer.add(s.t, v);
+    recording.monitor?.add(s);
+    append(s);
+  }
 }
 
 function append(s) {
@@ -249,16 +292,23 @@ function append(s) {
   if (t === null) return;
   if (recording.last !== null && t - recording.last <= core.GAP) recording.elapsed += t - recording.last;
   recording.last = t;
+  recording.sensorLast = s.t;
   recording.buffer.push(t, ...s.u, ...s.g);
   if (t - recording.lastFlush >= .5) flush();
 }
 function flush() {
   const r = recording;
   if (!r?.buffer.length || r.error) return;
-  const chunk = { session: r.meta.id, data: Float64Array.from(r.buffer) };
+  const chunk = { session: r.meta.id, data: Float64Array.from(r.buffer), ...(r.speed.length && { speed: Float64Array.from(r.speed) }) };
   r.buffer = [];
+  r.speed = [];
   r.lastFlush = r.last;
-  r.writes = r.writes.then(() => transaction('readwrite', (_, c) => done(c.add(chunk)))).catch(error => {
+  write(() => transaction('readwrite', (_, c) => done(c.add(chunk))));
+}
+/** Schreibt der Reihe nach. Nach dem ersten Fehler wird nichts mehr geschrieben, sonst fehlte mittendrin etwas. */
+function write(work) {
+  const r = recording;
+  r.writes = r.writes.then(() => (r.error ? null : work())).catch(error => {
     if (r.error) return;
     r.error = error;
     stopRecording(`Aufnahme beendet: ${error.message} Bis dahin gesicherte Daten bleiben erhalten.`);
@@ -288,6 +338,11 @@ async function stopRecording(reason) {
   state = 'busy';
   interruptedAt = null;
   const r = recording;
+  if (r.detector) {
+    // Die Fahrt endet mit dem Stillstand, nicht erst mit seiner Erkennung.
+    r.meta.run.end = Math.max(0, r.last - (r.sensorLast - r.detector.manualEnd(r.sensorLast)));
+    stopSpeed();
+  }
   r.interrupted = true;
   flush();
   render();
@@ -302,6 +357,7 @@ async function stopRecording(reason) {
   }
   recording = null;
   r.release();
+  if (DEMO) showDemo('drive');
   state = 'idle';
   await reloadSessions();
   if (finished) showResult(finished);
@@ -310,6 +366,7 @@ async function stopRecording(reason) {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    disarm('Warten abgebrochen, weil GMeter nicht im Vordergrund war.');
     endCapture(new Error('Messung abgebrochen.'));
     if (state === 'recording') interrupt();
   } else {
@@ -321,6 +378,128 @@ document.addEventListener('visibilitychange', () => {
   updateWakeLock();
 });
 addEventListener('pagehide', flush);
+
+// MARK: Automatische Fahrt
+
+let watch = null, gps = 'waiting', lastPosition = null, onPosition = null; // gps: waiting, on, off
+function watchSpeed() {
+  gps = 'waiting';
+  lastPosition = null;
+  if (DEMO) { gps = new URLSearchParams(location.search).has('nogps') ? 'off' : 'on'; return Promise.resolve(); }
+  if (!navigator.geolocation) { gps = 'off'; return Promise.resolve(); }
+  // Auf die Antwort zur Freigabe warten, sonst erschüttert das Antippen die Messung im Stand.
+  return new Promise(resolve => {
+    onPosition = resolve;
+    setTimeout(resolve, 15000);
+    watch = navigator.geolocation.watchPosition(position => {
+      gps = 'on';
+      const v = track.positionSpeed(lastPosition, position);
+      lastPosition = position;
+      if (v !== null) addSpeed(track.gpsTime(position.timestamp, performance.timeOrigin, lastSensorTime), v);
+      onPosition();
+      renderReady();
+    }, error => {
+      if (error.code === error.PERMISSION_DENIED) gps = 'off';
+      if (gps === 'off') onPosition();
+      renderReady();
+    }, { enableHighAccuracy: true, maximumAge: 0 });
+  });
+}
+function stopSpeed() {
+  if (watch !== null) navigator.geolocation.clearWatch(watch);
+  watch = lastPosition = null;
+}
+function addSpeed(t, v) {
+  if (gps === 'off') return;
+  armed?.detector?.addSpeed(t, v);
+  if (!recording?.detector) return;
+  recording.detector.addSpeed(t, v);
+  if (!recording.interrupted && recording.last !== null) recording.speed.push(Math.max(0, recording.last - (recording.sensorLast - t)), v);
+}
+
+async function arm() {
+  if (state !== 'idle' || !calibration || sensor !== 'on') return;
+  const own = armed = { detector: null, release: () => {}, error: '' };
+  state = 'armed';
+  rememberRun();
+  render();
+  try {
+    const release = await lockRecording();
+    if (armed !== own) return release();
+    own.release = release;
+    await watchSpeed();
+    if (armed === own) await measureStandstill(own);
+  } catch (error) { if (armed === own) disarm(`Automatik nicht möglich: ${error.message}`); }
+}
+async function measureStandstill(own) {
+  own.error = '';
+  if (DEMO) showDemo('standstill');
+  try {
+    const { rest, noise } = await new Promise((resolve, reject) => { capture = { progress: 0, samples: [], resolve, reject, raw: true }; renderReady(); });
+    if (armed !== own) return;
+    if (core.dot(core.normalize(rest), core.normalize(calibration.restForce)) < Math.cos(Math.PI / 18)) {
+      disarm('');
+      restForce = rest;
+      step('direction', 'Das Handy sitzt anders als beim letzten Nullen. Leg die Fahrtrichtung neu fest und tippe danach wieder auf „Bereit machen“.');
+      $('#calibration').showModal();
+      return;
+    }
+    calibration = core.makeCalibration(rest, calibration.forward);
+    store(KEY, calibration);
+    resetDisplay();
+    own.detector = new track.RunDetector({ restForce: rest, noise });
+    if (DEMO) showDemo('run');
+    beep(true);
+  } catch (error) {
+    if (armed !== own) return;
+    own.error = error.message;
+    beep(false);
+  }
+  renderReady();
+}
+function startRun(samples) {
+  const { detector, release } = armed, last = stored('lastRun', {});
+  armed = null;
+  const car = cars.find(c => c.id === last.car);
+  beginRecording(newRun(true, last.track, car && { ...car }), samples, release, detector);
+  render();
+}
+function disarm(text) {
+  if (!armed) return;
+  armed.release();
+  armed = null;
+  stopSpeed();
+  if (DEMO) showDemo('drive');
+  endCapture(new Error('Messung abgebrochen.'));
+  state = 'idle';
+  message(text);
+  render();
+}
+function renderReady() {
+  $('#ready').hidden = state !== 'armed';
+  if (!armed) return;
+  const waiting = !!armed.detector, measuring = !!capture;
+  $('#ready h2').textContent = waiting ? 'Bereit' : armed.error ? 'Noch einmal messen' : 'Stehen bleiben';
+  $('#readyText').textContent = waiting ? 'Losfahren startet die Zeit.' : armed.error
+    || (measuring ? 'Motor laufen lassen, Handy nicht berühren.' : 'Standort freigeben. GMeter braucht das Tempo, um das Anhalten zu erkennen.');
+  $('#ready progress').hidden = !measuring;
+  $('#readyGps').textContent = gps === 'on' ? 'GPS bereit' : gps === 'waiting' ? 'GPS wird gesucht. Ohne GPS musst du von Hand stoppen.'
+    : 'Kein GPS: Die Fahrt startet von selbst, stoppen musst du von Hand.';
+  const last = stored('lastRun', {});
+  $('#readyRun').textContent = [last.track, cars.find(c => c.id === last.car)?.model].filter(Boolean).join(' · ');
+  $('#readyRetry').hidden = !armed.error;
+}
+$('#readyCancel').onclick = () => disarm('');
+$('#readyRetry').onclick = () => measureStandstill(armed);
+$('#auto').onchange = e => {
+  if (e.target.checked && !autoConfirmed && !confirm('Nur auf abgesperrter Strecke. Nicht im öffentlichen Straßenverkehr.')) e.target.checked = false;
+  autoConfirmed ||= e.target.checked;
+  auto = e.target.checked;
+  store('auto', auto);
+  render();
+};
+const rememberRun = () => store('lastRun', { car: $('#runCar').value, track: $('#runTrack').value.trim() });
+$('#runCar').onchange = $('#runTrack').onchange = rememberRun;
 
 // MARK: Montage nullen
 
@@ -343,7 +522,10 @@ function advanceCapture(s) {
       if (s.t < capture.start) return;
       capture.samples.push(s);
       capture.progress = (s.t - capture.samples[0].t) / core.REST_DURATION;
-      if (capture.progress >= 1) result = core.measureRest(capture.samples);
+      if (capture.progress >= 1) {
+        const rest = core.measureRest(capture.samples);
+        result = capture.raw ? { rest, noise: track.restNoise(capture.samples) } : rest;
+      }
     }
     if (result) endCapture(null, result);
   } catch (error) { endCapture(error); }
@@ -356,8 +538,7 @@ function endCapture(error, result) {
   if (error) reject(error); else resolve(result);
 }
 async function runCapture(running, fallback, scene, options, then) {
-  audio ??= window.AudioContext ? new AudioContext() : null;
-  audio?.resume();
+  unlockAudio();
   step(running);
   if (DEMO) showDemo(scene);
   try {
@@ -451,7 +632,7 @@ function frame() {
   // Eingefrorene Zahlen sähen aus wie echte.
   const stalled = performance.now() - lastSampleAt > 1500;
   if (stalled && !messageText) message(STALLED); else if (!stalled && messageText === STALLED) message('');
-  if (capture) for (const bar of $$('#calibration progress')) bar.value = Math.min(1, capture.progress);
+  if (capture) for (const bar of $$('#calibration progress, #ready progress')) bar.value = Math.min(1, capture.progress);
   const peak = analyzer.peak;
   if (!$('#drive').hidden) {
     $('#total').textContent = gText(core.combined(current));
@@ -487,6 +668,13 @@ function render() {
   $('#drive').hidden = !driving;
   $('#drive').classList.toggle('paused', state === 'paused');
   $('#driveMode').textContent = MODES[mode];
+  $('#pause').hidden = !!recording?.detector; // Mit Pause wären Fahrzeiten nicht vergleichbar.
+  $('#autoBox').hidden = mode !== 'car' || $('#values').hidden;
+  $('#auto').checked = auto;
+  $('#auto').disabled = !idle;
+  $('#autoFields').hidden = !auto;
+  $('#start').textContent = isAuto() ? 'Bereit machen' : 'Start';
+  renderReady();
   $('#pause').textContent = state === 'paused' ? 'Weiter' : 'Pause';
   $('#pause').disabled = $('#stop').disabled = state === 'busy';
   $('#stop span').textContent = state === 'busy' ? 'Speichern …' : 'Stopp halten';
@@ -647,6 +835,10 @@ async function reloadCars() {
   try { cars = await listCars(); } catch (error) { message(`Autos nicht lesbar: ${error.message}`); }
   $('#cars').innerHTML = cars.map(c => `<button class="line" data-car="${esc(c.id)}"><span>${esc(c.model)}</span>
     <span>${esc([c.ps && `${c.ps} PS`, DRIVES[c.drive]].filter(Boolean).join(' · '))}</span></button>`).join('');
+  $('#runCar').innerHTML = `<option value="">Kein Auto</option>${cars.map(c => `<option value="${esc(c.id)}">${esc(c.model)}</option>`).join('')}`;
+  const last = stored('lastRun', {});
+  $('#runCar').value = cars.some(c => c.id === last.car) ? last.car : '';
+  $('#runTrack').value = last.track ?? '';
 }
 function openCar(car) {
   editedCar = car;
@@ -688,8 +880,9 @@ for (const b of $$('.calibrate')) b.onclick = openCalibration;
 $('#mode').onchange = e => { mode = e.target.value; store('mode', mode); resetDisplay(); render(); };
 $('#awake').onchange = e => { keepAwake = e.target.checked; store('keepAwake', keepAwake); updateWakeLock(); };
 $('#reset').onclick = $('#driveReset').onclick = () => { analyzer = new core.SessionAnalyzer(); };
-$('#start').onclick = () => { if (safetyConfirmed) startRecording(); else { $('#safety').returnValue = ''; $('#safety').showModal(); } };
-$('#safety').onclose = () => { if ($('#safety').returnValue === 'ok') { safetyConfirmed = true; startRecording(); } };
+const begin = () => (isAuto() ? arm() : startRecording());
+$('#start').onclick = () => { unlockAudio(); if (safetyConfirmed) begin(); else { $('#safety').returnValue = ''; $('#safety').showModal(); } };
+$('#safety').onclose = () => { if ($('#safety').returnValue === 'ok') { safetyConfirmed = true; begin(); } };
 $('#pause').onclick = togglePause;
 
 // Stopp erst nach 1 s Halten. Tastatur und Bedienungshilfen lösen einen Klick ohne Zeiger aus und stoppen direkt.

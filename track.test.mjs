@@ -1,7 +1,7 @@
 // Ausführen: node --test web/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RunDetector, describe, gpsTime, restNoise, runTimeText, runWeight } from './track.js';
+import { RunDetector, describe, gpsTime, positionSpeed, restNoise, runTimeText, runWeight } from './track.js';
 
 /** Aufrecht montiertes Handy, Rückseite nach vorn. `parts`: [Dauer, längs, quer, Rauschen]. */
 function drive(parts, start = 0, hz = 60) {
@@ -147,4 +147,15 @@ test('Fahrzeit mit einer Nachkommastelle', () => {
   assert.equal(runTimeText(83.27), '1:23,3');
   assert.equal(runTimeText(59.97), '1:00,0');
   assert.equal(runTimeText(5), '0:05,0');
+});
+
+test('Tempo aus GPS, ersatzweise aus zwei Positionen', () => {
+  const at = (timestamp, latitude, speed = null, accuracy = 5) => ({ timestamp, coords: { latitude, longitude: 11, speed, accuracy } });
+  assert.equal(positionSpeed(null, at(0, 48, 12)), 12);
+  assert.equal(positionSpeed(null, at(0, 48)), null);
+  assert.equal(positionSpeed(at(0, 48), at(1000, 48)), 0);
+  near(positionSpeed(at(0, 48), at(1000, 48.0001)), 11.1, 0.1);
+  near(positionSpeed(at(0, 48), at(1000, 48.0001, -1)), 11.1, 0.1); // iOS: −1 heißt unbekannt
+  assert.equal(positionSpeed(at(0, 48), at(20000, 48)), null); // zu alt zum Vergleichen
+  assert.equal(positionSpeed(at(0, 48), at(1000, 48, 0, 200)), null); // zu ungenau
 });
