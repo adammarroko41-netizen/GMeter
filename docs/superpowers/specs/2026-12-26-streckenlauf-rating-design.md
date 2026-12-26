@@ -96,6 +96,8 @@ Die Formel hat eine Versionsnummer. Verglichen wird immer mit der neuesten Forme
 
 ## Teilen und Vergleichen
 
+Ersetzt durch `2026-12-27-teilen-vergleichen-profil-design.md`. Der Text hier ist der alte Stand.
+
 - **Fahrt teilen:** eine `.json`-Datei über das Teilen-Menü, etwa per WhatsApp. Inhalt: Fahrername, Angaben, Zeit, Achswerte mit 20 Hz, Tempo. Keine Position.
 - **Fahrt öffnen:** iPhone-Web-Apps können Dateien nicht direkt aus WhatsApp übernehmen. Der Weg ist: in WhatsApp „In Dateien sichern“, dann in GMeter „Fahrt importieren“.
 - Importierte Fahrten sind mit dem Fahrernamen markiert und nicht bearbeitbar. Doppelte werden erkannt.
