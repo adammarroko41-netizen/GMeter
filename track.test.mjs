@@ -159,3 +159,46 @@ test('Tempo aus GPS, ersatzweise aus zwei Positionen', () => {
   assert.equal(positionSpeed(at(0, 48), at(20000, 48)), null); // zu alt zum Vergleichen
   assert.equal(positionSpeed(at(0, 48), at(1000, 48, 0, 200)), null); // zu ungenau
 });
+
+test('Sanft anrollen, dann Gas: Die Zeit beginnt beim Anrollen', () => {
+  for (const creep of [0.05, 0.07]) {
+    const [e] = run(detector(), drive([[3, 0], [2, creep], [3, 0.3]]));
+    near(e.samples[0].t, 3, 0.3);
+  }
+});
+
+test('Kleiner Ruck vor dem Start zählt nicht zur Fahrzeit', () => {
+  const [e] = run(detector(), drive([[3, 0], [0.3, 0.06], [1.2, 0], [3, 0.4]]));
+  near(e.samples[0].t, 4.5, 0.2);
+});
+
+test('Ein einzelner GPS-Sprung im Stand startet nicht', () => {
+  assert.deepEqual(run(detector(), drive([[12, 0]]), t => (Math.round(t) === 5 ? 3 : 0)), []);
+});
+
+test('Einzelne GPS-Zacken im Stand verhindern den Stopp nicht', () => {
+  const events = run(detector(), drive([...lap, [10, 0]]), t => (t < 30 ? 15 : Math.round(t) % 3 === 0 ? 1.2 : 0));
+  assert.deepEqual(types(events), ['start', 'stop']);
+  near(events[1].at, 30, 0.3);
+});
+
+test('Weiches Ausrollen zählt bis zum echten Stillstand', () => {
+  for (const [noise, brake, rolling] of [[0.003, 0.03, 0.01], [0.01, 0.05, 0.01], [0.02, 0.1, 0.02], [0.025, 0.1, 0.03]]) {
+    const d = new RunDetector({ restForce: [0, 1, 0], noise });
+    const events = run(d, drive([[3, 0], [4, 0.4, 0, 0.1], [20, 0, 0.6, 0.15], [3, -brake, 0, rolling], [8, 0, 0, noise]]),
+      t => (t < 27 ? 15 : Math.max(0, (30 - t) * 1.5)));
+    assert.deepEqual(types(events), ['start', 'stop']);
+    near(events[1].at, 30, 0.4);
+  }
+});
+
+test('Stopp von Hand ohne GPS nimmt höchstens 5 s weg', () => {
+  const d = detector();
+  run(d, drive([[3, 0], [4, 0.4, 0, 0.05], [13, 0, 0.6, 0.1], [10, 0, 0, 0.01]]));
+  assert.ok(d.manualEnd(30) >= 25);
+});
+
+test('Tempo aus Positionen nur bei genauem GPS', () => {
+  const at = (timestamp, latitude, accuracy) => ({ timestamp, coords: { latitude, longitude: 11, speed: null, accuracy } });
+  assert.equal(positionSpeed(at(0, 48, 40), at(1000, 48.000135, 8)), null); // GPS wird erst genauer, das Auto steht
+});
