@@ -123,6 +123,7 @@
   <div class="message" role="status"></div>
   <div id="resultBody"></div>
   <div class="buttons stacked">
+    <button id="editResult">Angaben bearbeiten</button>
     <button class="primary" id="showCurves">Kurven ansehen</button>
     <button id="closeResult">Fertig</button>
   </div>
@@ -132,8 +133,11 @@
   <div class="bar"><button class="link" id="closeDetail">‹ Zurück</button><h2 id="detailTitle"></h2>
     <span><button class="link" data-export="csv">CSV</button> <button class="link" data-export="json">JSON</button></span></div>
   <div id="detailBody"></div>
+  <button id="editDetail">Angaben bearbeiten</button>
   <div id="charts" hidden>
     <h3>Zeitverlauf</h3>
+    <p id="moment"></p>
+    <input type="range" id="scrub" min="0" step="0.1" value="0" aria-label="Zeitpunkt der Fahrt">
     <div class="segmented" role="radiogroup" aria-label="Ausschnitt">
       <label><input type="radio" name="window" value="" checked>Alles</label>
       <label><input type="radio" name="window" value="60">60 s</label>
@@ -154,6 +158,21 @@
   <p>Schalte im Kontrollzentrum die Ausrichtungssperre ein, sonst können starke Querkräfte das Bild drehen.</p>
   <form method="dialog" class="buttons stacked">
     <button class="primary" value="ok">Ja, weiter</button><button value="cancel">Abbrechen</button>
+  </form>
+</dialog>
+
+<dialog id="runDialog">
+  <form method="dialog" id="runForm">
+    <h2>Angaben zur Fahrt</h2>
+    <label class="line"><span>Strecke</span><input name="track" maxlength="60" autocomplete="off" list="tracks"></label>
+    <label class="line"><span>Auto</span><select name="car"></select></label>
+    <label class="line"><span>Tankstand in %</span><input name="fuelPercent" type="number" inputmode="numeric" min="0" max="100"></label>
+    <label class="line"><span>Mitfahrer</span><input name="passengers" type="number" inputmode="numeric" min="0" max="8"></label>
+    <label class="line"><span>Zuladung in kg</span><input name="load" type="number" inputmode="numeric" min="0" max="1000"></label>
+    <label class="line"><span>Fahrbahn</span><select name="surface"><option value="dry">trocken</option><option value="wet">nass</option></select></label>
+    <label class="line"><span>Gewicht in kg</span><input name="weight" type="number" inputmode="numeric" min="200" max="7000"></label>
+    <p class="hint">Gewicht leer lassen, dann rechnet GMeter mit 75 kg je Mitfahrer. Autos legst du in den Einstellungen an.</p>
+    <div class="buttons stacked"><button class="primary" value="ok">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
   </form>
 </dialog>
 

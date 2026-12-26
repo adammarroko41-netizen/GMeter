@@ -687,13 +687,17 @@ function render() {
 // MARK: Sessions, Ergebnis, Details
 
 const badge = meta => meta.origin === 'demo' ? '<span class="demo">DEMO</span>' : '';
+const titleOf = meta => meta.run?.track || MODES[meta.mode];
+const timeOf = meta => (meta.run?.end != null ? track.runTimeText(meta.run.end) : durationText(meta.summary.duration));
 async function reloadSessions() {
   try {
     sessions = (await transaction('readonly', m => done(m.getAll()))).sort((a, b) => b.date.localeCompare(a.date));
   } catch (error) { message(`Sessions nicht lesbar: ${error.message}`); }
-  // Nur eigene Werte, kein fremder Text: innerHTML ist hier unbedenklich.
+  const names = [...new Set(sessions.map(s => s.run?.track).filter(Boolean))];
+  $('#tracks').replaceChildren(...names.map(name => new Option(name, name)));
+  // Alles, was Nutzer eintippen, läuft durch `esc`.
   $('#list').innerHTML = sessions.map(s => `<li><button data-id="${s.id}">
-    <div class="top"><b>${MODES[s.mode]}</b>${badge(s)}<span>${durationText(s.summary.duration)}</span></div><small>${dateText(s.date)}</small>
+    <div class="top"><b>${esc(titleOf(s))}</b>${badge(s)}<span>${timeOf(s)}</span></div><small>${[dateText(s.date), esc(s.run?.car?.model)].filter(Boolean).join(' · ')}</small>
     <div class="peaks">${DIRECTIONS.map(([name, key, c, arrow]) => `<span aria-label="${name}"><span style="color:var(${c})">${arrow}</span> ${gText(s.summary.peak[key])}</span>`).join('')}</div>
     ${s.status === 'recovered' ? '<small>Wiederhergestellt</small>' : s.status === 'recording' ? '<small>Nicht abgeschlossen</small>' : ''}
     ${s.summary.mountMoved ? '<small>⚠︎ Handy bewegt</small>' : ''}</button></li>`).join('')
@@ -702,20 +706,25 @@ async function reloadSessions() {
 
 function showResult(meta) {
   const held = meta.summary.held, moved = meta.summary.mountMoved;
-  $('#resultBody').innerHTML = `<p class="dim">${MODES[meta.mode]} · ${durationText(meta.summary.duration)} ${badge(meta)}</p>
+  $('#resultBody').innerHTML = `<p class="dim">${[titleOf(meta), meta.run?.car?.model].filter(Boolean).map(esc).join(' · ')}${meta.run?.end != null ? '' : ` · ${timeOf(meta)}`} ${badge(meta)}</p>
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? 'Das Handy war zeitweise gekippt. Die Werte können falsch sein.' : 'Handy verrutscht oder abgenommen. Spätere Werte zählen nicht mit.'}</p>` : ''}
-    <div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt, gehalten</p>
+    <div class="figures">${meta.run?.end != null ? `<div><div class="big">${timeOf(meta)}</div><p class="dim">Fahrzeit</p></div>` : ''}
+    <div><div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt, gehalten</p></div></div>
     <div class="card">${DIRECTIONS.map(([name, key, c]) => `<div class="line"><span class="name" style="--c:var(${c})">${name}</span><b>${gText(held[key])} G</b></div>`).join('')}</div>`;
+  $('#editResult').hidden = meta.mode !== 'car';
   $('#result').hidden = false;
 }
 
 let detail = null; // { meta, samples, curve, ranges, total, window, position, selected }
-async function openDetail(meta) {
-  detail = { meta };
+/** Zusammenfassung und Angaben. Höchsttempo erst, wenn die Messwerte geladen sind. */
+function showDetail() {
+  const { meta, speed } = detail;
   const { peak, held, mountMoved: moved, duration } = meta.summary;
   const cell = (g, sign) => g == null ? '<td>–</td>' : `<td><b>${gText(g, sign)} G</b><small>${oneDigit.format(Math.round(g * core.G * 10) / 10 + 0)} m/s²</small></td>`;
-  $('#detailTitle').textContent = MODES[meta.mode];
-  $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${durationText(duration)} ${badge(meta)}</p>
+  $('#detailTitle').textContent = titleOf(meta);
+  $('#editDetail').hidden = meta.mode !== 'car';
+  $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
+    ${runInfo(meta.run, speed)}
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
       : `Handy ab etwa ${durationText(moved.time)} verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.`}</p>` : ''}
     ${meta.status === 'recovered' ? '<p class="dim">Nach einem Abbruch wiederhergestellt</p>' : ''}
@@ -723,6 +732,21 @@ async function openDetail(meta) {
     ${[['Gesamt', 'combined', '--text'], ...DIRECTIONS, ['Vertikal max.', 'verticalMax', '--purple'], ['Vertikal min.', 'verticalMin', '--purple']].map(([name, key, c]) =>
       `<tr><td><span class="name" style="--c:var(${c})">${name}</span></td>${cell(peak[key], key.startsWith('vertical'))}${cell(held[key], key.startsWith('vertical'))}</tr>`).join('')}</table>
     <p class="hint">Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen.${meta.mode === 'coaster' ? ' Vertikal enthält die Schwerkraft, im Stand 1 G.' : ''}</p>`;
+}
+
+function runInfo(run, speed = []) {
+  if (!run) return '';
+  const { car } = run, weight = track.runWeight(run);
+  const lines = [['Fahrer', run.driver], ['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', car && DRIVES[car.drive]],
+    ['Reifen', car && TIRES[car.tires]], ['Gewicht', weight && `${weight} kg`], ['Tankstand', run.fuelPercent != null && `${run.fuelPercent} %`],
+    ['Mitfahrer', run.passengers], ['Zuladung', run.load && `${run.load} kg`], ['Fahrbahn', run.surface === 'wet' ? 'nass' : 'trocken'],
+    ['Höchsttempo', speed.length && `${Math.round(Math.max(...speed.map(s => s[1])) * 3.6)} km/h`]].filter(l => l[1]);
+  return `<h3>Angaben</h3><div class="card">${lines.map(([name, value]) => `<div class="line"><span>${name}</span><span>${esc(value)}</span></div>`).join('')}</div>`;
+}
+
+async function openDetail(meta) {
+  detail = { meta };
+  showDetail();
   $('#charts').hidden = true;
   for (const b of $$('[data-export]')) b.disabled = true;
   $('#detail').hidden = false;
@@ -737,6 +761,8 @@ async function openDetail(meta) {
     for (const b of $$('[data-export]')) b.disabled = !samples.length;
     $('[name=window][value=""]').checked = true;
     $('#charts').hidden = curve.length < 2;
+    $('#scrub').max = detail.total;
+    if (speed.length) showDetail();
     drawCharts();
   } catch (error) { message(`Messwerte nicht lesbar: ${error.message}`); }
 }
@@ -756,11 +782,16 @@ function drawCharts() {
   slider.hidden = span >= total;
   slider.max = total - span;
   slider.value = from;
-  let marked = null;
-  if (selected !== null) {
-    const i = indexAt(curve, selected), a = curve[i - 1], b = curve[i];
-    marked = !a ? b : !b ? a : selected - a.t < b.t - selected ? a : b;
-  }
+  const nearest = t => {
+    const i = indexAt(curve, t), a = curve[i - 1], b = curve[i];
+    return !a ? b : !b ? a : t - a.t < b.t - t ? a : b;
+  };
+  const marked = selected === null ? null : nearest(selected), shown = marked ?? nearest(0);
+  const speed = detail.speed.reduce((best, s) => (Math.abs(s[0] - shown.t) < Math.abs((best?.[0] ?? Infinity) - shown.t) ? s : best), null);
+  const text = `${track.runTimeText(shown.t)} · ${track.describe(shown.v, speed && Math.abs(speed[0] - shown.t) <= 2 ? speed[1] : null)}`;
+  $('#moment').textContent = text;
+  $('#scrub').value = shown.t;
+  $('#scrub').setAttribute('aria-valuetext', text);
   for (const canvas of $$('.chart canvas')) {
     const i = +canvas.dataset.axis, [lo, hi] = detail.ranges[i], [x, w, h] = prepare(canvas);
     const px = t => LEFT + (t - from) / span * (w - LEFT), py = g => (hi - g) / (hi - lo) * (h - 18);
@@ -866,6 +897,41 @@ $('#deleteCar').onclick = async () => {
   $('#carDialog').close();
   reloadCars();
 };
+// MARK: Angaben zur Fahrt
+
+let editedMeta = null;
+/** Formularwerte als `Run`. Kopiert das Auto, damit spätere Änderungen alte Fahrten nicht verändern. */
+function runFromForm() {
+  const f = $('#runForm').elements, old = editedMeta.run ?? newRun(false);
+  const car = cars.find(c => c.id === f.car.value) ?? (f.car.value && old.car ? old.car : null);
+  return { ...old, track: f.track.value.trim(), car: car && { ...car }, fuelPercent: numberOf(f.fuelPercent), passengers: numberOf(f.passengers) ?? 0,
+    load: numberOf(f.load) ?? 0, surface: f.surface.value, weight: numberOf(f.weight) };
+}
+function openRun(meta) {
+  editedMeta = meta;
+  const run = meta.run ?? newRun(false), f = $('#runForm').elements;
+  const options = run.car && !cars.some(c => c.id === run.car.id) ? [...cars, run.car] : cars;
+  f.car.replaceChildren(new Option('Kein Auto', ''), ...options.map(c => new Option(c.model, c.id)));
+  f.car.value = run.car?.id ?? '';
+  for (const key of ['track', 'fuelPercent', 'passengers', 'load', 'surface', 'weight']) f[key].value = run[key] ?? '';
+  showWeight();
+  $('#runDialog').showModal();
+}
+function showWeight() {
+  const weight = track.runWeight({ ...runFromForm(), weight: null });
+  $('#runForm').elements.weight.placeholder = weight === null ? 'unbekannt' : `${weight} (berechnet)`;
+}
+$('#runForm').oninput = showWeight;
+$('#runForm').onsubmit = async e => {
+  if (e.submitter?.value !== 'ok') return;
+  const meta = { ...editedMeta, run: runFromForm() };
+  try { await saveMeta(meta); } catch (error) { return message(`Angaben nicht gespeichert: ${error.message}`); }
+  if (finished?.id === meta.id) { finished = meta; if (!$('#result').hidden) showResult(meta); }
+  if (detail?.meta.id === meta.id) { detail.meta = meta; showDetail(); }
+  reloadSessions();
+};
+$('#editResult').onclick = () => openRun(finished);
+$('#editDetail').onclick = () => openRun(detail.meta);
 $('#driver').value = stored('driver', '');
 $('#driver').onchange = e => store('driver', e.target.value.trim());
 
@@ -917,6 +983,11 @@ for (const input of $$('[name=window]')) input.onchange = () => {
   // Um den angetippten Zeitpunkt herum vergrößern.
   const from = detail.selected === null ? detail.position : detail.selected - visible() / 2;
   detail.position = Math.max(0, Math.min(from, detail.total - visible()));
+  drawCharts();
+};
+$('#scrub').oninput = e => {
+  detail.selected = +e.target.value;
+  if (visible() < detail.total) detail.position = Math.max(0, Math.min(detail.selected - visible() / 2, detail.total - visible()));
   drawCharts();
 };
 $('#position').oninput = e => { detail.position = +e.target.value; drawCharts(); };
