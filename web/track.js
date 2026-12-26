@@ -104,3 +104,35 @@ export class RunDetector {
     return quiet && !driving && t - quiet.to <= 2 ? this.#endOf(quiet) : t;
   }
 }
+
+const DENSITY = { petrol: 0.75, diesel: 0.84 };
+
+/** Feld G im Fahrzeugschein enthält schon 75 kg Fahrer und 90 % Tank. Eine Angabe von Hand hat Vorrang. */
+export function runWeight({ car, fuelPercent, passengers, load, weight }) {
+  if (weight != null) return weight;
+  if (car?.mass == null) return null;
+  const fuel = fuelPercent == null || car.tank == null ? 0 : (fuelPercent - 90) / 100 * car.tank * (DENSITY[car.fuel] ?? 0);
+  return Math.round(car.mass + fuel + 75 * (passengers ?? 0) + (load ?? 0));
+}
+
+/** GPS meldet Uhrzeit, der Sensor Zeit seit dem Laden der Seite. Passen beide nicht zusammen, gilt der letzte Messwert. */
+export function gpsTime(timestamp, timeOrigin, lastSampleTime) {
+  const t = (timestamp - timeOrigin) / 1000;
+  return Math.abs(t - lastSampleTime) <= 3 ? t : lastSampleTime;
+}
+
+/** Was zu einem Zeitpunkt gleichzeitig wirkt, etwa „1,2 G Bremsen · 0,5 G links · 84 km/h“. */
+export function describe([long, lat], speed) {
+  const g = x => `${Math.abs(x).toFixed(1).replace('.', ',')} G`;
+  const parts = [];
+  if (Math.abs(long) >= 0.05) parts.push(`${g(long)} ${long > 0 ? 'Gas' : 'Bremsen'}`);
+  if (Math.abs(lat) >= 0.05) parts.push(`${g(lat)} ${lat > 0 ? 'rechts' : 'links'}`);
+  if (!parts.length) parts.push('keine nennenswerten Kräfte');
+  if (speed != null) parts.push(`${Math.round(speed * 3.6)} km/h`);
+  return parts.join(' · ');
+}
+
+export function runTimeText(seconds) {
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')},${tenths % 10}`;
+}
