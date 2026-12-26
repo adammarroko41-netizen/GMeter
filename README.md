@@ -66,7 +66,20 @@ In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt de
 
 Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
 
-Vor der ersten echten Fahrt im Stand prüfen: nullen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
+### Automatische Fahrt
+
+Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch starten und stoppen** einschalten, Auto und Strecke eintragen. Autos und Fahrername stehen in den Einstellungen.
+
+1. Im Stand bei laufendem Motor **Bereit machen** antippen, den Standort erlauben und das Handy nicht berühren, bis „Bereit“ erscheint.
+2. Losfahren startet die Zeit.
+3. Nach 3 s Stillstand wird gespeichert, auch nach einem Dreher. Der Stillstand zählt nicht zur Fahrzeit.
+4. Unter **Angaben bearbeiten** Tankstand, Mitfahrer, Zuladung und Fahrbahn ergänzen. Unter **Kurven ansehen** zeigt der Regler, was zu jedem Zeitpunkt wirkte.
+
+Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt von selbst, stoppen musst du von Hand. Gespeichert wird nur das Tempo, nie die Position.
+
+### Vor der ersten Fahrt
+
+Im Stand prüfen: nullen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
 
 ## Mit Xcode installieren
 
@@ -133,13 +146,13 @@ Mit bezahltem Entwickler-Account hält die Signatur bis zu einem Jahr. GMeter br
 
 ```bash
 swift test --package-path Packages/GMeterCore
-node --test web/core.test.mjs
+node --test web/*.test.mjs
 python3 -m http.server 8123 --directory web   # http://localhost:8123/?demo spielt eine erfundene Fahrt
 ```
 
 - `Packages/GMeterCore`: Rechnung, Kalibrierung, Filter, Speicherung und Export, ohne CoreMotion.
 - `GMeter`: App mit CoreMotion und SwiftUI.
-- `web`: Web-App ohne Abhängigkeiten. `core.js` ist die Rechnung aus `GMeterCore`, Änderungen immer in beiden nachziehen.
+- `web`: Web-App ohne Abhängigkeiten. `core.js` ist die Rechnung aus `GMeterCore`, Änderungen immer in beiden nachziehen. `track.js` erkennt Start und Stopp der automatischen Fahrt, die gibt es nur hier.
 - Im Simulator gibt es keinen Bewegungssensor. Dort läuft eine erfundene Fahrt, überall mit **DEMO** markiert. In der iPhone-Version ist sie nicht enthalten.
 - Web-App veröffentlichen (nach dem Commit): `git subtree push --prefix web origin gh-pages`. GitHub Pages liefert den Branch `gh-pages` aus.
 - [Entwurf](docs/superpowers/specs/2026-12-25-gmeter-design.md) und [Umsetzungsplan](docs/superpowers/plans/2026-12-25-gmeter.md)
