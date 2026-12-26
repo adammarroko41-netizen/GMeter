@@ -136,3 +136,15 @@ export function runTimeText(seconds) {
   const tenths = Math.round(seconds * 10);
   return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')},${tenths % 10}`;
 }
+
+/** Tempo in m/s. iOS meldet im Stand oft keins, dann hilft der Abstand zur vorigen Position. Positionen werden nie gespeichert. */
+export function positionSpeed(previous, { timestamp, coords }) {
+  if (coords.accuracy > 50) return null;
+  if (coords.speed != null && coords.speed >= 0) return coords.speed;
+  const dt = previous ? (timestamp - previous.timestamp) / 1000 : 0;
+  if (dt <= 0 || dt > 5 || previous.coords.accuracy > 50) return null;
+  const rad = Math.PI / 180, meters = 6371000 * rad;
+  const north = (coords.latitude - previous.coords.latitude) * meters;
+  const east = (coords.longitude - previous.coords.longitude) * meters * Math.cos(coords.latitude * rad);
+  return Math.hypot(north, east) / dt;
+}

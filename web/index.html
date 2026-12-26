@@ -33,10 +33,18 @@
     <p>GMeter muss wissen, wie das Handy im Fahrzeug sitzt.</p>
     <button class="primary calibrate">Montage nullen</button>
   </section>
+  <div id="autoBox" class="card" hidden>
+    <label class="line"><span>Automatisch starten und stoppen</span><input type="checkbox" id="auto"></label>
+    <div id="autoFields" hidden>
+      <label class="line"><span>Auto</span><select id="runCar"></select></label>
+      <label class="line"><span>Strecke</span><input id="runTrack" maxlength="60" autocomplete="off" placeholder="Name" list="tracks"></label>
+    </div>
+  </div>
   <section id="values" hidden>
     <canvas class="circle" role="img" aria-label="G-Kreis"></canvas>
     <div id="rows"></div>
   </section>
+  <datalist id="tracks"></datalist>
   <div class="controls">
     <div class="buttons">
       <button class="record" id="start">Start</button>
@@ -82,6 +90,16 @@
   <button data-tab="sessions">Sessions</button>
   <button data-tab="settings">Einstellungen</button>
 </nav>
+
+<div id="ready" class="page" hidden>
+  <span class="demo" hidden>DEMO</span>
+  <h2></h2>
+  <p id="readyText" role="status"></p>
+  <progress max="1"></progress>
+  <p id="readyRun"></p>
+  <p id="readyGps" class="dim"></p>
+  <div class="buttons stacked"><button class="primary" id="readyRetry">Nochmal messen</button><button id="readyCancel">Abbrechen</button></div>
+</div>
 
 <div id="drive" hidden>
   <div class="status"><span id="elapsed"></span><span><span class="demo" hidden>DEMO</span> <span id="driveMode"></span></span></div>
@@ -135,7 +153,7 @@
   <p>Ein loses Handy wird bei starken G-Kräften zum Geschoss. Bediene GMeter nur im Stand oder als Beifahrer und beachte die Regeln von Strecke oder Park.</p>
   <p>Schalte im Kontrollzentrum die Ausrichtungssperre ein, sonst können starke Querkräfte das Bild drehen.</p>
   <form method="dialog" class="buttons stacked">
-    <button class="primary" value="ok">Ja, Aufnahme starten</button><button value="cancel">Abbrechen</button>
+    <button class="primary" value="ok">Ja, weiter</button><button value="cancel">Abbrechen</button>
   </form>
 </dialog>
 
