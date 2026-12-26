@@ -1,7 +1,7 @@
 // Ausführen: node --test web/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RunDetector, restNoise } from './track.js';
+import { RunDetector, describe, gpsTime, restNoise, runTimeText, runWeight } from './track.js';
 
 /** Aufrecht montiertes Handy, Rückseite nach vorn. `parts`: [Dauer, längs, quer, Rauschen]. */
 function drive(parts, start = 0, hz = 60) {
@@ -117,4 +117,34 @@ test('Stopp von Hand kurz nach dem Start greift nicht auf den Stand davor zurüc
   const d = detector();
   run(d, drive([[3, 0], [1.5, 0.4, 0, 0.05]]));
   assert.equal(d.manualEnd(4.5), 4.5);
+});
+
+test('Gewicht aus Feld G, Tank, Mitfahrern und Zuladung', () => {
+  const car = { mass: 1500, tank: 50, fuel: 'petrol' };
+  const run = { car, fuelPercent: 50, passengers: 2, load: 20, weight: null };
+  assert.equal(runWeight(run), 1655); // −15 + 150 + 20
+  assert.equal(runWeight({ ...run, car: { ...car, fuel: 'electric' } }), 1670);
+  assert.equal(runWeight({ ...run, car: { ...car, tank: null } }), 1670);
+  assert.equal(runWeight({ ...run, fuelPercent: null }), 1670);
+  assert.equal(runWeight({ ...run, weight: 1700 }), 1700);
+  assert.equal(runWeight({ ...run, car: null }), null);
+  assert.equal(runWeight({ ...run, car: { ...car, mass: null } }), null);
+});
+
+test('Timeline im Klartext', () => {
+  assert.equal(describe([-1.2, -0.5, 0], 23.3), '1,2 G Bremsen · 0,5 G links · 84 km/h');
+  assert.equal(describe([0.4, 0.02, 0], null), '0,4 G Gas');
+  assert.equal(describe([0, 0.8, 0], null), '0,8 G rechts');
+  assert.equal(describe([0, 0, 0], null), 'keine nennenswerten Kräfte');
+});
+
+test('GPS-Zeit in Sensorzeit', () => {
+  assert.equal(gpsTime(101500, 100000, 1.2), 1.5);
+  assert.equal(gpsTime(101500, 100000, 60), 60); // Uhren laufen über 3 s auseinander
+});
+
+test('Fahrzeit mit einer Nachkommastelle', () => {
+  assert.equal(runTimeText(83.27), '1:23,3');
+  assert.equal(runTimeText(59.97), '1:00,0');
+  assert.equal(runTimeText(5), '0:05,0');
 });
