@@ -136,7 +136,7 @@ function process(s) {
   recording.monitor?.add(s);
   if (recording.interrupted) return;
   append(s);
-  if (recording.detector?.add(s)) { beep(true); stopRecording(); }
+  if (recording.detector?.add(s)) { recording.autoStopped = true; beep(true); stopRecording(); }
 }
 
 // MARK: Sensor
@@ -340,7 +340,9 @@ async function stopRecording(reason) {
   const r = recording;
   if (r.detector) {
     // Die Fahrt endet mit dem Stillstand, nicht erst mit seiner Erkennung.
-    r.meta.run.end = Math.max(0, r.last - (r.sensorLast - r.detector.manualEnd(r.sensorLast)));
+    const cut = r.sensorLast - r.detector.manualEnd(r.sensorLast);
+    r.meta.run.end = Math.max(0, r.last - cut);
+    if (!r.autoStopped && cut > 1) message(`Das Ende wurde um ${oneDigit.format(cut)} s zurückgesetzt, weil das Auto da schon stand.`);
     stopSpeed();
   }
   r.interrupted = true;
@@ -381,7 +383,7 @@ addEventListener('pagehide', flush);
 
 // MARK: Automatische Fahrt
 
-let watch = null, gps = 'waiting', lastPosition = null, onPosition = null; // gps: waiting, on, off
+let watch = null, gps = 'waiting', lastPosition = null, onPosition = null; // gps: waiting, on, weak, off
 function watchSpeed() {
   gps = 'waiting';
   lastPosition = null;
@@ -392,9 +394,10 @@ function watchSpeed() {
     onPosition = resolve;
     setTimeout(resolve, 15000);
     watch = navigator.geolocation.watchPosition(position => {
-      gps = 'on';
       const v = track.positionSpeed(lastPosition, position);
       lastPosition = position;
+      // „Bereit“ erst, wenn wirklich ein Tempo ankommt, sonst wartet man vergeblich auf den Stopp.
+      if (v !== null) gps = 'on'; else if (position.coords.accuracy > 50) gps = 'weak';
       if (v !== null) addSpeed(track.gpsTime(position.timestamp, performance.timeOrigin, lastSensorTime), v);
       onPosition();
       renderReady();
@@ -484,6 +487,7 @@ function renderReady() {
     || (measuring ? 'Motor laufen lassen, Handy nicht berühren.' : 'Standort freigeben. GMeter braucht das Tempo, um das Anhalten zu erkennen.');
   $('#ready progress').hidden = !measuring;
   $('#readyGps').textContent = gps === 'on' ? 'GPS bereit' : gps === 'waiting' ? 'GPS wird gesucht. Ohne GPS musst du von Hand stoppen.'
+    : gps === 'weak' ? 'GPS zu ungenau: Stoppen musst du von Hand. Prüf „Genauer Standort“ in den iPhone-Einstellungen.'
     : 'Kein GPS: Die Fahrt startet von selbst, stoppen musst du von Hand.';
   const last = stored('lastRun', {});
   $('#readyRun').textContent = [last.track, cars.find(c => c.id === last.car)?.model].filter(Boolean).join(' · ');

@@ -5,6 +5,7 @@ import { G, GAP, LowPassFilter, add, dot, feltForce, length, normalize, scale, s
 // Startwerte aus dem Entwurf, im Auto noch zu bestätigen.
 const BUFFER = 5, ONSET = 0.04, CONFIRM_SPEED = 1.5, CONFIRM_WITHIN = 2, GPS_START = 2;
 const MIN_RUN = 5, STILL = 3, STILL_SPEED = 1, SPEED_AGE = 3, WINDOW = 0.5, MIN_NOISE = 0.02;
+const PAUSE = 0.2, SAME_FORCE = 0.015, HISTORY = 10, MAX_BLIND_CUT = 5, EXACT_GPS = 20;
 
 const spread = forces => {
   const mean = scale(forces.reduce(add, [0, 0, 0]), 1 / forces.length);
@@ -15,21 +16,29 @@ const spread = forces => {
 export const restNoise = samples => spread(samples.map(feltForce));
 
 export class RunDetector {
-  #rest; #up; #limit; #filter = new LowPassFilter(2); #last = null;
-  #buffer = []; #candidate = null; #gpsStart = false; #startedAt = null; #stopped = false;
-  #window = []; #quiet = null; #lastQuiet = null; // Ruhephasen { from, to }
-  #speedAt = null; #fastAt = null; #slowSince = null;
+  #rest; #up; #limit; #tolerance; #filter = new LowPassFilter(2); #last = null;
+  #buffer = []; #phase = null; #gpsStart = false; // phase: zusammenhängende Bewegung { from, to, gains }
+  #startedAt = null; #stopped = false;
+  #window = []; #quiet = null; #lastQuiet = null; // Ruhephasen { to, windows: [{ from, mean }] }
+  #speedAt = null; #speed = 0; #fastAt = null; #slowSince = null;
 
   constructor({ restForce, noise }) {
     this.#rest = restForce;
     this.#up = normalize(restForce);
     this.#limit = Math.max(MIN_NOISE, 3 * noise);
+    this.#tolerance = Math.max(SAME_FORCE, noise);
   }
 
   addSpeed(t, v) {
+    // Ein einzelner Ausreißer im Stand soll weder starten noch den Stopp verhindern.
+    const fresh = this.#speedAt !== null && t - this.#speedAt <= SPEED_AGE;
+    if (v >= GPS_START || (v >= STILL_SPEED && (!fresh || this.#speed >= STILL_SPEED))) {
+      this.#fastAt = t;
+      this.#slowSince = null;
+    } else this.#slowSince ??= t;
+    if (v >= GPS_START && fresh && this.#speed >= GPS_START && this.#buffer.some(b => b.moving)) this.#gpsStart = true;
     this.#speedAt = t;
-    if (v >= STILL_SPEED) { this.#fastAt = t; this.#slowSince = null; } else this.#slowSince ??= t;
-    if (v >= GPS_START && this.#startedAt === null) this.#gpsStart = true;
+    this.#speed = v;
   }
 
   add(s) {
@@ -38,7 +47,7 @@ export class RunDetector {
     this.#last = s.t;
     if (dt > GAP) {
       this.#buffer = [];
-      this.#candidate = null;
+      this.#phase = null;
       this.#window = [];
       this.#quiet = null;
     }
@@ -54,17 +63,21 @@ export class RunDetector {
     this.#buffer.push({ s, moving });
     while (s.t - this.#buffer[0].s.t > BUFFER) this.#buffer.shift();
 
-    if (this.#candidate && s.t - this.#candidate.from > CONFIRM_WITHIN) this.#candidate = null;
-    if (!this.#candidate && moving) this.#candidate = { from: s.t, sum: [0, 0, 0] };
-    // Als Vektor summieren: Wackeln hebt sich auf, Anfahren nicht.
-    if (this.#candidate) this.#candidate.sum = add(this.#candidate.sum, scale(level, dt * G));
-
+    // Die Zeit beginnt mit der zusammenhängenden Bewegung, auch wenn das Auto erst nur rollt.
+    if (this.#phase && s.t - this.#phase.to > PAUSE) this.#phase = null;
+    if (moving) (this.#phase ??= { from: s.t, to: s.t, gains: [] }).to = s.t;
     let from = null;
-    if (this.#candidate && length(this.#candidate.sum) >= CONFIRM_SPEED) from = this.#candidate.from;
-    else if (this.#gpsStart) from = (this.#buffer.find(b => b.moving) ?? this.#buffer[0]).s.t;
+    if (this.#phase) {
+      // Bestätigt wird über die letzten 2 s. Als Vektor summieren: Wackeln hebt sich auf, Anfahren nicht.
+      const { gains } = this.#phase;
+      gains.push({ t: s.t, v: scale(level, dt * G) });
+      while (s.t - gains[0].t > CONFIRM_WITHIN) gains.shift();
+      if (length(gains.reduce((sum, g) => add(sum, g.v), [0, 0, 0])) >= CONFIRM_SPEED) from = this.#phase.from;
+    }
+    if (from === null && this.#gpsStart) from = this.#phase?.from ?? this.#buffer.find(b => b.moving)?.s.t ?? null;
     if (from === null) return null;
-    this.#startedAt = from;
     const samples = this.#buffer.map(b => b.s).filter(x => x.t >= from);
+    this.#startedAt = samples[0].t; // Der Puffer reicht höchstens 5 s zurück.
     this.#buffer = [];
     this.#window = []; // Der Stand vor dem Start ist kein Ende.
     this.#quiet = this.#lastQuiet = null;
@@ -72,8 +85,9 @@ export class RunDetector {
   }
 
   #running(t) {
-    if (this.#stopped || t - this.#startedAt < MIN_RUN || !this.#quiet || t - this.#quiet.from < STILL) return null;
+    if (this.#stopped || t - this.#startedAt < MIN_RUN || !this.#quiet) return null;
     if (this.#slowSince === null || t - this.#slowSince < STILL || t - this.#speedAt > SPEED_AGE) return null;
+    if (t - this.#stillSince(this.#quiet) < STILL) return null;
     this.#stopped = true;
     return { type: 'stop', at: this.#endOf(this.#quiet) };
   }
@@ -85,23 +99,37 @@ export class RunDetector {
     while (t - w[0].t > WINDOW) w.shift();
     if (t - w[0].t < WINDOW * 0.9) return;
     if (spread(w.map(x => x.felt)) <= this.#limit) {
-      this.#quiet ??= { from: w[0].t, to: t };
+      this.#quiet ??= { to: t, windows: [] };
+      const { windows } = this.#quiet;
+      windows.push({ from: w[0].t, mean: scale(w.reduce((sum, x) => add(sum, x.felt), [0, 0, 0]), 1 / w.length) });
+      while (t - windows[0].from > HISTORY) windows.shift();
       this.#quiet.to = t;
-      if (t - this.#quiet.from >= 1) this.#lastQuiet = this.#quiet;
+      if (t - windows[0].from >= 1) this.#lastQuiet = this.#quiet;
     } else this.#quiet = null;
   }
 
-  /** Gleichmäßiges Rollen ist auch ruhig. Meldete GPS danach noch Fahrt, endet sie erst dort. */
+  /** Weiches Bremsen ist auch ruhig. Stillstand heißt: Seitdem wirkt dieselbe Kraft wie am Ende der Ruhephase. */
+  #stillSince({ windows }) {
+    const last = windows.at(-1).mean;
+    let i = windows.length - 1;
+    while (i > 0 && length(sub(windows[i - 1].mean, last)) <= this.#tolerance) i -= 1;
+    return windows[i].from;
+  }
+
+  /** Gleichmäßiges Rollen fühlt sich an wie Stehen. Meldete GPS danach noch Fahrt, endet sie erst dort. */
   #endOf(quiet) {
-    const end = this.#fastAt !== null && this.#fastAt - quiet.from > SPEED_AGE ? this.#fastAt : quiet.from;
+    const still = this.#stillSince(quiet);
+    const end = this.#fastAt !== null && this.#fastAt - still > SPEED_AGE ? this.#fastAt : still;
     return Math.max(end, this.#startedAt ?? end);
   }
 
   /** Ende bei Stopp von Hand: Das Antippen erschüttert das Handy, deshalb zählt auch eine eben beendete Ruhephase. */
   manualEnd(t) {
     const quiet = this.#lastQuiet;
-    const driving = this.#fastAt !== null && t - this.#fastAt <= SPEED_AGE && this.#slowSince === null;
-    return quiet && !driving && t - quiet.to <= 2 ? this.#endOf(quiet) : t;
+    const current = this.#speedAt !== null && t - this.#speedAt <= SPEED_AGE;
+    if (!quiet || t - quiet.to > 2 || (current && this.#slowSince === null)) return t;
+    // Ohne aktuelles GPS könnte die Ruhe auch gleichmäßige Fahrt sein, deshalb nur wenig abschneiden.
+    return current ? this.#endOf(quiet) : Math.max(this.#endOf(quiet), t - MAX_BLIND_CUT);
   }
 }
 
@@ -139,10 +167,9 @@ export function runTimeText(seconds) {
 
 /** Tempo in m/s. iOS meldet im Stand oft keins, dann hilft der Abstand zur vorigen Position. Positionen werden nie gespeichert. */
 export function positionSpeed(previous, { timestamp, coords }) {
-  if (coords.accuracy > 50) return null;
-  if (coords.speed != null && coords.speed >= 0) return coords.speed;
+  if (coords.speed != null && coords.speed >= 0) return coords.accuracy <= 50 ? coords.speed : null;
   const dt = previous ? (timestamp - previous.timestamp) / 1000 : 0;
-  if (dt <= 0 || dt > 5 || previous.coords.accuracy > 50) return null;
+  if (dt <= 0 || dt > 5 || Math.max(coords.accuracy, previous.coords.accuracy) > EXACT_GPS) return null;
   const rad = Math.PI / 180, meters = 6371000 * rad;
   const north = (coords.latitude - previous.coords.latitude) * meters;
   const east = (coords.longitude - previous.coords.longitude) * meters * Math.cos(coords.latitude * rad);

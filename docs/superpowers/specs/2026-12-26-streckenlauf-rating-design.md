@@ -51,6 +51,8 @@ Geprüft wird die Streuung statt der Höhe, damit auch ein Halt am Hang zählt. 
 
 **Ohne GPS** (abgelehnt, kein Tempo, zu ungenau) gibt es keinen automatischen Stopp. Das steht schon vor dem Losfahren da. Gestoppt wird dann von Hand, das Ende wird ebenso auf den Beginn der ruhigen Phase zurückgesetzt.
 
+**Nachgeschärft nach der Prüfung:** Die Zeit beginnt mit der zusammenhängenden Bewegung, auch wenn das Auto erst nur rollt. Stillstand zählt erst, wenn dieselbe Kraft wirkt wie am Ende, sonst gälte weiches Ausrollen schon als Stand. Einzelne GPS-Ausreißer werden ignoriert. Ohne aktuelles GPS setzt ein Stopp von Hand das Ende höchstens 5 s zurück.
+
 Erwartete Genauigkeit: wenige Zehntelsekunden. Zeiten erscheinen mit einer Nachkommastelle.
 
 **GPS-Daten:** Gespeichert wird nur das Tempo mit Zeitstempel, nie die Position. Daraus folgt die gefahrene Länge.
