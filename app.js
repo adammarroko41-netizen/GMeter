@@ -4,7 +4,7 @@ import * as sharing from './share.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const MODES = { car: 'Auto', coaster: 'Achterbahn', other: 'Sonstiges' };
-const DIRECTIONS = [['Beschleunigen', 'accelerating', '--green', '↑'], ['Bremsen', 'braking', '--red', '↓'],
+const DIRECTIONS = [['Beschleunigen', 'accelerating', '--green', '↓'], ['Bremsen', 'braking', '--red', '↑'],
   ['Links', 'left', '--orange', '←'], ['Rechts', 'right', '--blue', '→']];
 /** `?demo` spielt erfundene Werte ab, zum Ausprobieren ohne Sensor. Immer sichtbar als DEMO markiert. */
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -607,14 +607,14 @@ function prepare(canvas) {
   return [x, box.width, box.height];
 }
 
-/** Gas oben, Bremsen unten, Rechtskurve rechts. */
+/** Zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve links. */
 function drawCircle(canvas, v, peak) {
   const [x, w, h] = prepare(canvas);
   if (w < 60 || h < 60) return;
   const largest = Math.max(peak.accelerating, peak.braking, peak.left, peak.right);
   const max = [1.5, 2, 3, 5].find(g => g >= largest) ?? 8;
   const radius = Math.min(w, h) / 2 - 18, cx = w / 2, cy = h / 2;
-  const at = (lat, long) => [cx + lat / max * radius, cy - long / max * radius];
+  const at = (lat, long) => { const [dx, dy] = core.circleOffset([long, lat]); return [cx + dx / max * radius, cy + dy / max * radius]; };
   const text = color('--text', canvas), dim = color('--dim', canvas);
   const ring = g => { x.beginPath(); x.arc(cx, cy, g / max * radius, 0, 7); x.stroke(); };
   x.textAlign = 'center';
@@ -625,11 +625,10 @@ function drawCircle(canvas, v, peak) {
   for (let g = max <= 2 ? .5 : 1, d = g; g < max; g += d) ring(g);
   x.beginPath(); x.moveTo(...at(-max, 0)); x.lineTo(...at(max, 0)); x.moveTo(...at(0, -max)); x.lineTo(...at(0, max)); x.stroke();
   x.globalAlpha = 1;
-  for (let g = max <= 2 ? .5 : 1, d = g; g < max; g += d) x.fillText(g.toLocaleString('de-DE'), ...at(g * .707, g * .707));
+  for (let g = max <= 2 ? .5 : 1, d = g; g < max; g += d) x.fillText(g.toLocaleString('de-DE'), ...at(-g * .707, -g * .707));
   x.lineWidth = 2;
   ring(max);
-  x.fillText('Gas', cx, cy - radius - 9); x.fillText('Bremse', cx, cy + radius + 10);
-  x.fillText('L', cx - radius - 9, cy); x.fillText('R', cx + radius + 9, cy);
+  x.fillText('Bremse', cx, cy - radius - 9); x.fillText('Gas', cx, cy + radius + 10);
   x.lineWidth = 5;
   x.lineCap = 'round';
   for (const [key, lat, long, name] of [['accelerating', 0, 1, '--green'], ['braking', 0, -1, '--red'], ['left', -1, 0, '--orange'], ['right', 1, 0, '--blue']]) {

@@ -15,6 +15,8 @@ export const length = a => Math.sqrt(dot(a, a));
 export const normalize = a => scale(a, 1 / length(a));
 export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const combined = v => Math.hypot(v[0], v[1]);
+/** Lage im G-Kreis (x rechts, y unten): wohin es dich drückt, also entgegen der Beschleunigung. */
+export const circleOffset = ([long, lat]) => [-lat, long];
 const isFinite3 = v => v.every(Number.isFinite);
 
 /** Spürbare Kraft: im Stand 1 G nach oben, im freien Fall 0. */
