@@ -767,11 +767,7 @@ function showDetail() {
 function runInfo(meta, speed = []) {
   const { run } = meta;
   if (!run) return '';
-  const { car } = run, weight = track.runWeight(run);
-  const lines = [['Fahrer', driverName(meta)], ['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', car && DRIVES[car.drive]],
-    ['Reifen', car && TIRES[car.tires]], ['Gewicht', weight && `${weight} kg`], ['Tankstand', run.fuelPercent != null && `${run.fuelPercent} %`],
-    ['Mitfahrer', run.passengers], ['Zuladung', run.load && `${run.load} kg`], ['Fahrbahn', run.surface === 'wet' ? 'nass' : 'trocken'],
-    ['Höchsttempo', speed.length && `${Math.round(Math.max(...speed.map(s => s[1])) * 3.6)} km/h`]].filter(l => l[1]);
+  const lines = [['Fahrer', driverName(meta)], ...sharing.runDetails(run, speed)];
   return `<h3>Angaben</h3><div class="card">${lines.map(([name, value]) => `<div class="line"><span>${name}</span><span>${esc(value)}</span></div>`).join('')}</div>`;
 }
 
@@ -1096,7 +1092,7 @@ addEventListener('resize', drawComparison);
 
 // MARK: Autos
 
-const { DRIVES, TIRES } = sharing;
+const { DRIVES } = sharing;
 const numberOf = input => (input.value === '' ? null : +input.value);
 let cars = [], editedCar = null;
 
@@ -1309,9 +1305,10 @@ $('#drive').oncontextmenu = e => e.preventDefault();
 $('#closeResult').onclick = () => { $('#result').hidden = true; message(''); };
 $('#showCurves').onclick = () => openDetail(finished);
 $('#list').onclick = e => { const id = e.target.closest('[data-id]')?.dataset.id; if (id) openDetail(sessions.find(s => s.id === id)); };
-$('#closeDetail').onclick = () => { $('#detail').hidden = true; detail = null; };
+$('#closeDetail').onclick = () => { $('#detail').hidden = true; detail = null; message(''); };
 $('#delete').onclick = async () => {
   if (!confirm('Session löschen? Die Aufnahme lässt sich danach nicht wiederherstellen.')) return;
+  message('');
   try { await deleteSession(detail.meta.id); } catch (error) { message(`Löschen fehlgeschlagen: ${error.message}`); }
   $('#detail').hidden = $('#result').hidden = true;
   detail = null;
