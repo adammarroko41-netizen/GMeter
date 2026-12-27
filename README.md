@@ -68,7 +68,7 @@ Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausr
 
 ### Automatische Fahrt
 
-Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch starten und stoppen** einschalten, Auto und Strecke eintragen. Autos und Fahrername stehen in den Einstellungen.
+Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch starten und stoppen** einschalten, Auto und Strecke eintragen. Autos und Fahrername stehen im Tab **Fahrer**.
 
 1. Im Stand bei laufendem Motor **Bereit machen** antippen, den Standort erlauben und das Handy nicht berühren, bis „Bereit“ erscheint.
 2. Losfahren startet die Zeit.
@@ -76,6 +76,17 @@ Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch start
 4. Unter **Angaben bearbeiten** Tankstand, Mitfahrer, Zuladung und Fahrbahn ergänzen. Unter **Kurven ansehen** zeigt der Regler, was zu jedem Zeitpunkt wirkte.
 
 Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt von selbst, stoppen musst du von Hand. Gespeichert wird nur das Tempo, nie die Position.
+
+### Fahrer, Teilen und Vergleichen
+
+- **Profil:** Im Tab **Fahrer** Name und Bild festlegen (beides freiwillig), dort stehen auch deine Autos und deine Bestzeiten.
+- **Teilen:** In den Details einer eigenen Auto-Fahrt **Fahrt teilen**, etwa per WhatsApp. Der Empfänger wählt dort **In Dateien sichern** und öffnet die Datei dann in GMeter unter **Sessions → Fahrt importieren**.
+- **Was in der Datei steht:** Name, Bild, Auto, Angaben zur Fahrt, Datum, Montage, alle Messwerte, das Tempo und zufällige Kennungen für Fahrt und Profil. **Nie die Position.**
+- **Importierte Fahrten** kann man ansehen, vergleichen und löschen, aber nicht bearbeiten oder weiterteilen. Ihre Fahrer erscheinen im Tab Fahrer unter **Freunde**.
+- **Bestzeit:** je Fahrer und Strecke, für automatische Fahrten mit Streckennamen. Demo-Fahrten zählen nicht. Hast du eine Fahrt abgebrochen, schalte unter **Angaben bearbeiten** den Schalter **Zählt für die Bestzeit** aus.
+- **Vergleichen:** In den Details eine zweite Auto-Fahrt wählen. Mit durchgehendem GPS-Tempo und etwa gleicher Länge läuft der Vergleich über die Strecke, sonst über die Zeit.
+- **Für Claude kopieren:** legt Angaben und Werte als Text in die Zwischenablage, zum Einfügen in Claude. GMeter selbst sendet nichts.
+- **Getrennte Speicher:** Safari und die App auf dem Home-Bildschirm haben jeweils eigene Fahrten und ein eigenes Profil. Nimm eins von beiden, sonst erscheinst du bei Freunden als zwei Fahrer.
 
 ### Vor der ersten Fahrt
 
@@ -152,7 +163,7 @@ python3 -m http.server 8123 --directory web   # http://localhost:8123/?demo spie
 
 - `Packages/GMeterCore`: Rechnung, Kalibrierung, Filter, Speicherung und Export, ohne CoreMotion.
 - `GMeter`: App mit CoreMotion und SwiftUI.
-- `web`: Web-App ohne Abhängigkeiten. `core.js` ist die Rechnung aus `GMeterCore`, Änderungen immer in beiden nachziehen. `track.js` erkennt Start und Stopp der automatischen Fahrt, die gibt es nur hier.
+- `web`: Web-App ohne Abhängigkeiten. `core.js` ist die Rechnung aus `GMeterCore`, Änderungen immer in beiden nachziehen. `track.js` erkennt Start und Stopp der automatischen Fahrt, die gibt es nur hier. `share.js` enthält das Dateiformat zum Teilen mit Prüfung, die Bestzeiten, die Streckenachse und den Text für Claude.
 - Im Simulator gibt es keinen Bewegungssensor. Dort läuft eine erfundene Fahrt, überall mit **DEMO** markiert. In der iPhone-Version ist sie nicht enthalten.
 - Web-App veröffentlichen (nach dem Commit): `git subtree push --prefix web origin gh-pages`. GitHub Pages liefert den Branch `gh-pages` aus.
 - [Entwurf](docs/superpowers/specs/2026-12-25-gmeter-design.md) und [Umsetzungsplan](docs/superpowers/plans/2026-12-25-gmeter.md)
