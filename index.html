@@ -60,6 +60,22 @@
   <ul id="list"></ul>
 </main>
 
+<main id="drivers" hidden>
+  <header><h1>Fahrer</h1></header>
+  <div class="message" role="status"></div>
+  <div class="card driver">
+    <div class="line"><div id="me"></div><button class="link" id="editProfile">Bearbeiten</button></div>
+    <div id="myBest"></div>
+  </div>
+  <h3>Meine Autos</h3>
+  <div class="card">
+    <div id="cars"></div>
+    <button class="line link" id="addCar">Auto hinzufügen</button>
+  </div>
+  <h3>Freunde</h3>
+  <div id="friends"></div>
+</main>
+
 <main id="settings" hidden>
   <header><h1>Einstellungen</h1></header>
   <div class="message" role="status"></div>
@@ -69,12 +85,6 @@
     <button class="line link calibrate">Montage nullen</button>
   </div>
   <p class="hint">Gilt, solange das Handy unverändert in der Halterung sitzt.</p>
-  <h3>Fahrer und Autos</h3>
-  <div class="card">
-    <label class="line"><span>Fahrername</span><input id="driver" maxlength="40" autocomplete="off" placeholder="Name"></label>
-    <div id="cars"></div>
-    <button class="line link" id="addCar">Auto hinzufügen</button>
-  </div>
   <h3>Messung</h3>
   <div class="card">
     <div class="line"><span>Abtastrate</span><span id="rate"></span></div>
@@ -88,6 +98,7 @@
 <nav aria-label="Bereiche">
   <button data-tab="live" aria-current="page">Live</button>
   <button data-tab="sessions">Sessions</button>
+  <button data-tab="drivers">Fahrer</button>
   <button data-tab="settings">Einstellungen</button>
 </nav>
 
@@ -173,8 +184,23 @@
     <label class="line"><span>Zuladung in kg</span><input name="load" type="number" inputmode="numeric" min="0" max="1000"></label>
     <label class="line"><span>Fahrbahn</span><select name="surface"><option value="dry">trocken</option><option value="wet">nass</option></select></label>
     <label class="line"><span>Gewicht in kg</span><input name="weight" type="number" inputmode="numeric" min="200" max="7000"></label>
-    <p class="hint">Gewicht leer lassen, dann rechnet GMeter mit 75 kg je Mitfahrer. Autos legst du in den Einstellungen an.</p>
+    <label class="line"><span>Zählt für die Bestzeit</span><input name="counts" type="checkbox"></label>
+    <p class="hint">Bei abgebrochenen Fahrten ausschalten.</p>
+    <p class="hint">Gewicht leer lassen, dann rechnet GMeter mit 75 kg je Mitfahrer. Autos legst du im Tab Fahrer an.</p>
     <div class="buttons stacked"><button class="primary" value="ok">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
+  </form>
+</dialog>
+
+<dialog id="profileDialog">
+  <form method="dialog" id="profileForm">
+    <h2>Profil</h2>
+    <div id="photoPreview"></div>
+    <p class="error" role="alert"></p>
+    <div class="buttons stacked"><button type="button" id="pickPhoto">Bild wählen</button><button type="button" id="removePhoto">Bild entfernen</button></div>
+    <input type="file" id="photoFile" accept="image/*" hidden>
+    <label class="line"><span>Name</span><input name="driverName" maxlength="40" autocomplete="off" placeholder="Name"></label>
+    <p class="hint">Dein Profil bleibt auf diesem iPhone und geht nur mit, wenn du eine Fahrt teilst.</p>
+    <div class="buttons stacked"><button class="primary" value="ok" id="saveProfile">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
   </form>
 </dialog>
 

@@ -1,5 +1,6 @@
 import * as core from './core.js';
 import * as track from './track.js';
+import * as sharing from './share.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const MODES = { car: 'Auto', coaster: 'Achterbahn', other: 'Sonstiges' };
@@ -97,6 +98,11 @@ let mode = stored('mode', 'car');
 let calibration = stored(KEY, null);
 let keepAwake = stored('keepAwake', true);
 let sessions = [], finished = null, safetyConfirmed = false;
+let profile = stored('profile', null); // { id, name, photo }
+if (!profile) {
+  profile = { id: crypto.randomUUID(), name: String(stored('driver', '')).trim().slice(0, 40), photo: null };
+  try { store('profile', profile); } catch (error) { message(`Profil nicht gespeichert: ${error.message}`); }
+}
 
 let current = [0, 0, 0], filter, analyzer, capture = null;
 let recording = null; // { meta, clock, monitor, detector, buffer, speed, lastFlush, elapsed, last, sensorLast, interrupted, writes, error, release }
@@ -250,7 +256,7 @@ async function lockRecording() {
 }
 
 /** Angaben zur Fahrt nach dem Schema `Run` aus dem Plan. `end` ist die Fahrzeit einer automatischen Fahrt. */
-const newRun = (automatic, trackName = '', car = null) => ({ auto: automatic, end: null, driver: stored('driver', ''), track: trackName, car,
+const newRun = (automatic, trackName = '', car = null) => ({ auto: automatic, end: null, driver: profile.name, track: trackName, car,
   fuelPercent: null, passengers: 0, load: 0, surface: 'dry', weight: null });
 
 async function startRecording() {
@@ -701,11 +707,12 @@ async function reloadSessions() {
   $('#tracks').replaceChildren(...names.map(name => new Option(name, name)));
   // Alles, was Nutzer eintippen, läuft durch `esc`.
   $('#list').innerHTML = sessions.map(s => `<li><button data-id="${s.id}">
-    <div class="top"><b>${esc(titleOf(s))}</b>${badge(s)}<span>${timeOf(s)}</span></div><small>${[dateText(s.date), esc(s.run?.car?.model)].filter(Boolean).join(' · ')}</small>
+    <div class="top"><b>${esc(titleOf(s))}</b>${badge(s)}<span>${timeOf(s)}</span></div><small>${[s.imported && esc(driverName(s)), dateText(s.date), esc(s.run?.car?.model)].filter(Boolean).join(' · ')}</small>
     <div class="peaks">${DIRECTIONS.map(([name, key, c, arrow]) => `<span aria-label="${name}"><span style="color:var(${c})">${arrow}</span> ${gText(s.summary.peak[key])}</span>`).join('')}</div>
     ${s.status === 'recovered' ? '<small>Wiederhergestellt</small>' : s.status === 'recording' ? '<small>Nicht abgeschlossen</small>' : ''}
     ${s.summary.mountMoved ? '<small>⚠︎ Handy bewegt</small>' : ''}</button></li>`).join('')
     || '<li class="empty"><h2>Noch keine Sessions</h2><p>Starte im Tab „Live“ eine Aufnahme.</p></li>';
+  renderDrivers();
 }
 
 function showResult(meta) {
@@ -728,7 +735,7 @@ function showDetail() {
   $('#detailTitle').textContent = titleOf(meta);
   $('#editDetail').hidden = meta.mode !== 'car';
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
-    ${runInfo(meta.run, speed)}
+    ${runInfo(meta, speed)}
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
       : `Handy ab etwa ${durationText(moved.time)} verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.`}</p>` : ''}
     ${meta.status === 'recovered' ? '<p class="dim">Nach einem Abbruch wiederhergestellt</p>' : ''}
@@ -738,10 +745,11 @@ function showDetail() {
     <p class="hint">Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen.${meta.mode === 'coaster' ? ' Vertikal enthält die Schwerkraft, im Stand 1 G.' : ''}</p>`;
 }
 
-function runInfo(run, speed = []) {
+function runInfo(meta, speed = []) {
+  const { run } = meta;
   if (!run) return '';
   const { car } = run, weight = track.runWeight(run);
-  const lines = [['Fahrer', run.driver], ['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', car && DRIVES[car.drive]],
+  const lines = [['Fahrer', driverName(meta)], ['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', car && DRIVES[car.drive]],
     ['Reifen', car && TIRES[car.tires]], ['Gewicht', weight && `${weight} kg`], ['Tankstand', run.fuelPercent != null && `${run.fuelPercent} %`],
     ['Mitfahrer', run.passengers], ['Zuladung', run.load && `${run.load} kg`], ['Fahrbahn', run.surface === 'wet' ? 'nass' : 'trocken'],
     ['Höchsttempo', speed.length && `${Math.round(Math.max(...speed.map(s => s[1])) * 3.6)} km/h`]].filter(l => l[1]);
@@ -909,7 +917,7 @@ function runFromForm() {
   const f = $('#runForm').elements, old = editedMeta.run ?? newRun(false);
   const car = cars.find(c => c.id === f.car.value) ?? (f.car.value && old.car ? old.car : null);
   return { ...old, track: f.track.value.trim(), car: car && { ...car }, fuelPercent: numberOf(f.fuelPercent), passengers: numberOf(f.passengers) ?? 0,
-    load: numberOf(f.load) ?? 0, surface: f.surface.value, weight: numberOf(f.weight) };
+    load: numberOf(f.load) ?? 0, surface: f.surface.value, weight: numberOf(f.weight), counts: f.counts.checked };
 }
 function openRun(meta) {
   editedMeta = meta;
@@ -918,6 +926,7 @@ function openRun(meta) {
   f.car.replaceChildren(new Option('Kein Auto', ''), ...options.map(c => new Option(c.model, c.id)));
   f.car.value = run.car?.id ?? '';
   for (const key of ['track', 'fuelPercent', 'passengers', 'load', 'surface', 'weight']) f[key].value = run[key] ?? '';
+  f.counts.checked = run.counts !== false;
   showWeight();
   $('#runDialog').showModal();
 }
@@ -936,8 +945,85 @@ $('#runForm').onsubmit = async e => {
 };
 $('#editResult').onclick = () => openRun(finished);
 $('#editDetail').onclick = () => openRun(detail.meta);
-$('#driver').value = stored('driver', '');
-$('#driver').onchange = e => store('driver', e.target.value.trim());
+
+// MARK: Fahrer
+
+/** `own`: Eintrag des eigenen Profils, sonst ein Freund. */
+const displayName = driver => driver.name.trim() || (driver.own ? 'Du' : 'Unbekannt');
+/** Eine eigene Fahrt zeigt immer den heutigen Profilnamen, nicht den alten in `run.driver`. */
+const driverName = meta => displayName(meta.imported ? meta.driver : { ...profile, own: true });
+/** Das Bild ist Schmuck neben dem Namen, deshalb ohne eigene Beschriftung. */
+const avatar = driver => (driver.photo ? `<img class="avatar" src="${esc(driver.photo)}" alt="">`
+  : `<span class="avatar" aria-hidden="true">${esc([...displayName(driver)][0].toLocaleUpperCase('de'))}</span>`);
+
+function renderDrivers() {
+  const [own, ...friends] = sharing.listDrivers(sessions, profile);
+  const head = d => `<div class="who">${avatar(d)}<div><b>${esc(displayName(d))}</b><small>${d.runs} ${d.runs === 1 ? 'Fahrt' : 'Fahrten'}</small></div></div>`;
+  const best = d => d.best.map(b => `<div class="line"><span>${esc(b.track)}</span><span class="time">${track.runTimeText(b.seconds)}${b.wet ? ' nass' : ''}</span></div>`).join('');
+  $('#me').innerHTML = head(own);
+  $('#myBest').innerHTML = best(own);
+  $('#friends').innerHTML = friends.map(d => `<div class="card driver"><div class="line">${head(d)}</div>${best(d)}</div>`).join('')
+    || '<p class="hint">Importiere im Tab Sessions eine Fahrt, dann erscheint der Fahrer hier.</p>';
+}
+
+/** Mittig quadratisch auf 128 × 128 und neu gespeichert, dadurch ohne Aufnahmeort und andere Bilddaten. */
+async function squarePhoto(file) {
+  const image = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const side = Math.min(image.width, image.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: 128, height: 128 });
+  const x = canvas.getContext('2d');
+  x.fillStyle = '#fff'; // JPEG kennt keine Transparenz.
+  x.fillRect(0, 0, 128, 128);
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 128, 128);
+  image.close();
+  // Das Dateiformat nimmt höchstens 40000 Zeichen an.
+  for (let quality = .8; quality > .05; quality -= .1) {
+    const url = canvas.toDataURL('image/jpeg', quality);
+    if (url.length <= 40000) return url;
+  }
+  throw new Error('Bild zu groß');
+}
+
+let draftPhoto = null, photoRequest = 0; // Erst „Speichern“ übernimmt das Bild.
+function showPhoto(error = '') {
+  const preview = $('#photoPreview');
+  preview.innerHTML = avatar({ name: $('#profileForm').elements.driverName.value.trim(), photo: draftPhoto, own: true });
+  preview.role = 'img';
+  preview.ariaLabel = draftPhoto ? 'Profilbild' : 'Kein Profilbild';
+  $('#removePhoto').hidden = !draftPhoto;
+  $('#profileForm .error').textContent = error;
+}
+$('#editProfile').onclick = () => {
+  photoRequest += 1;
+  draftPhoto = profile.photo;
+  $('#profileForm').elements.driverName.value = profile.name;
+  $('#saveProfile').disabled = false;
+  showPhoto();
+  $('#profileDialog').showModal();
+};
+$('#pickPhoto').onclick = () => $('#photoFile').click();
+$('#removePhoto').onclick = () => { draftPhoto = null; showPhoto(); $('#pickPhoto').focus(); };
+$('#profileForm').elements.driverName.oninput = () => showPhoto();
+$('#photoFile').onchange = async e => {
+  const file = e.target.files[0], request = ++photoRequest;
+  e.target.value = ''; // Dasselbe Bild soll sich noch einmal wählen lassen.
+  if (!file) return;
+  $('#saveProfile').disabled = true; // Sonst ginge das Bild beim schnellen Speichern verloren.
+  let photo = draftPhoto, error = '';
+  try { photo = await squarePhoto(file); } catch { error = 'Das Bild lässt sich nicht öffnen.'; }
+  if (request !== photoRequest) return;
+  draftPhoto = photo;
+  $('#saveProfile').disabled = false;
+  showPhoto(error);
+};
+$('#profileForm').onsubmit = e => {
+  if (e.submitter?.value !== 'ok') return;
+  const next = { ...profile, name: e.target.elements.driverName.value.trim(), photo: draftPhoto };
+  try { store('profile', next); } catch (error) { return message(`Profil nicht gespeichert: ${error.message}`); }
+  profile = next;
+  renderDrivers();
+};
 
 // MARK: Bedienung
 

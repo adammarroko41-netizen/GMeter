@@ -37,6 +37,10 @@ input[type=checkbox] { width: 26px; height: 26px; accent-color: var(--accent); }
 select { font: inherit; min-height: 44px; }
 .line input:not([type=checkbox]) { font: inherit; min-height: 44px; min-width: 0; width: 58%; text-align: right; border: 0; border-radius: 8px; background: none; color: var(--text); padding: 0 8px; }
 dialog .line input:not([type=checkbox]) { background: var(--fill); }
+.driver { margin-bottom: 10px; } .driver .line:first-child { padding-block: 8px; } #me { flex: 1; min-width: 0; }
+.who { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; } .who small { display: block; color: var(--dim); } .time { white-space: nowrap; }
+.avatar { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--fill); font-size: 24px; font-weight: 600; object-fit: cover; }
+#photoPreview .avatar { width: 128px; height: 128px; font-size: 56px; margin: 12px auto; }
 #cars .line { justify-content: space-between; background: none; font-weight: 400; padding: 8px 0; text-align: left; } #cars:not(:empty) + .line, #cars .line { border-top: 1px solid var(--fill); border-radius: 0; }
 dialog { max-height: calc(100dvh - 32px); overflow-y: auto; }
 .segmented { display: flex; background: var(--fill); border-radius: 12px; padding: 3px; }
