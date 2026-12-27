@@ -97,7 +97,7 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th { font-size: 13px; color: var(--dim); } td small { display: block; color: var(--dim); }
 .chart p { display: flex; justify-content: space-between; margin: 16px 0 4px; font-size: 15px; font-variant-numeric: tabular-nums; } .chart canvas { width: 100%; height: 150px; display: block; }
 #moment { font-size: 19px; font-weight: 600; min-height: 2.7em; margin: 0; font-variant-numeric: tabular-nums; }
-#editDetail { width: 100%; margin-top: 12px; } .figures { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 28px; } #resultBody .figures > :first-child:not(:last-child) ~ div .big, #resultBody .figures > :first-child:not(:last-child) .big { font-size: 58px; }
+#editDetail { width: 100%; margin-top: 12px; } #shareBox { margin-top: 10px; } .figures { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 28px; } #resultBody .figures > :first-child:not(:last-child) ~ div .big, #resultBody .figures > :first-child:not(:last-child) .big { font-size: 58px; }
 .line span { overflow-wrap: anywhere; } .line select { max-width: 60%; } h2, #list b, #result .dim { overflow-wrap: anywhere; }
 #scrub, #position { width: 100%; height: 44px; accent-color: var(--accent); }
 
