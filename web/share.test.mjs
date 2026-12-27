@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from './core.js';
-import { MAX_BYTES, ShareError, alignRuns, bestTimes, claudeText, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
+import { MAX_BYTES, ShareError, alignRuns, bestTimes, checkReplace, claudeText, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
   runDetails, trackKey } from './share.js';
 
 const max = { id: '11111111-2222-3333-4444-555555555555', name: 'Max', photo: 'data:image/jpeg;base64,/9j/4AAQ' };
@@ -124,6 +124,22 @@ test('Unbekannte Felder verlassen das Gerät nicht', () => {
   meta.calibration.secret = meta.run.secret = 1;
   meta.run.car = { ...car, secret: 1 };
   assert.doesNotMatch(encodeRun(meta, data, { ...max, secret: 1 }), /secret/);
+});
+
+test('Höchstens 100000 Tempowerte', () => {
+  const pairs = n => broken(f => { f.speed = Array.from({ length: n }, () => [0, 1]).flat(); });
+  assert.equal(decodeRun(pairs(100000)).data.speed.length, 100000);
+  assert.throws(() => decodeRun(pairs(100001)), /beschädigt/);
+});
+test('Import ersetzt nur ältere oder gleich alte fremde Fassungen', () => {
+  const next = { sharedAt: '2026-12-02T00:00:00.000Z' };
+  const old = sharedAt => ({ imported: true, sharedAt });
+  assert.equal(checkReplace(undefined, next), 'new');
+  assert.throws(() => checkReplace({ id: 'x' }, next), e => e instanceof ShareError && e.message === 'Das ist deine eigene Fahrt.');
+  assert.equal(checkReplace(old('2026-12-01T00:00:00.000Z'), next), 'replaced');
+  assert.equal(checkReplace(old(next.sharedAt), next), 'replaced');
+  assert.throws(() => checkReplace(old('2026-12-03T00:00:00.000Z'), next),
+    e => e instanceof ShareError && e.message === 'Du hast schon eine neuere Fassung dieser Fahrt.');
 });
 
 /** Gleichbleibendes Tempo, jede Sekunde gemeldet. */

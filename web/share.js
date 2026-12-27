@@ -14,7 +14,7 @@ const ONLY_CAR = 'Nur Auto-Fahrten lassen sich teilen.';
 const TOO_SHORT = 'Die Fahrt hat zu wenige Messwerte zum Teilen.';
 const NOT_SHAREABLE = 'Diese Fahrt lässt sich nicht teilen.';
 
-const MAX_TIME = 14400, MAX_SPEED = 150;
+const MAX_TIME = 14400, MAX_SPEED = 150, MAX_PAIRS = 100000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const NO_RUN = { auto: false, end: null, track: '', car: null, fuelPercent: null, passengers: 0, load: 0, surface: 'dry', weight: null };
@@ -95,7 +95,8 @@ function samplesFrom(flat) {
 }
 
 function speedFrom(flat) {
-  need(list(flat).length % 2 === 0);
+  // Etwa ein Wert je Sekunde. Die Grenze schützt `Math.max(...speed)` vor einem Stapelüberlauf.
+  need(list(flat).length % 2 === 0 && flat.length <= 2 * MAX_PAIRS);
   const speed = [];
   for (let i = 0; i < flat.length; i += 2) {
     const t = number(flat[i], 0, MAX_TIME);
@@ -122,6 +123,14 @@ export function decodeRun(text) {
     imported: true, driver: { id: id(driver.id), name: string(driver.name, 40), photo: photo(driver.photo) }, sharedAt: date(file.sharedAt),
   };
   return { meta, data };
+}
+
+/** Darf die importierte Fahrt `next` die gespeicherte `old` ablösen? */
+export function checkReplace(old, next) {
+  if (!old) return 'new';
+  if (!old.imported) throw new ShareError('Das ist deine eigene Fahrt.');
+  if (old.sharedAt > next.sharedAt) throw new ShareError('Du hast schon eine neuere Fassung dieser Fahrt.');
+  return 'replaced';
 }
 
 // MARK: Bestzeiten und Fahrer
