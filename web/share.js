@@ -1,6 +1,7 @@
 // Dateiformat zum Teilen von Fahrten. Ohne Browser-APIs, damit `node --test` es prüfen kann.
 // Die Datei kommt von außen: `decodeRun` übernimmt jedes Feld einzeln und prüft es.
 import { analyze, length } from './core.js';
+import { runWeight } from './track.js';
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export class ShareError extends Error {}
@@ -121,4 +122,80 @@ export function decodeRun(text) {
     imported: true, driver: { id: id(driver.id), name: string(driver.name, 40), photo: photo(driver.photo) }, sharedAt: date(file.sharedAt),
   };
   return { meta, data };
+}
+
+// MARK: Bestzeiten und Fahrer
+
+export const trackKey = (name = '') => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de');
+
+const counted = m => m.mode === 'car' && m.origin !== 'demo' && m.status !== 'recording';
+
+export function bestTimes(metas) {
+  const best = new Map();
+  for (const { run } of metas.filter(counted)) {
+    const key = trackKey(run?.track);
+    if (!key || run.end == null || run.counts === false || best.get(key)?.seconds <= run.end) continue;
+    best.set(key, { track: run.track.trim().replace(/\s+/g, ' '), seconds: run.end, wet: run.surface === 'wet' });
+  }
+  return [...best.keys()].sort((a, b) => a.localeCompare(b, 'de')).map(key => best.get(key));
+}
+
+export function listDrivers(metas, profile) {
+  const own = [], friends = new Map();
+  for (const m of metas) {
+    if (!m.imported || m.driver.id === profile.id) own.push(m);
+    else if (friends.has(m.driver.id)) friends.get(m.driver.id).push(m);
+    else friends.set(m.driver.id, [m]);
+  }
+  const entry = ({ id, name, photo }, isOwn, runs) =>
+    ({ id, name, photo, own: isOwn, runs: runs.filter(counted).length, best: bestTimes(runs) });
+  const newest = runs => runs.reduce((a, b) => (b.sharedAt > a.sharedAt ? b : a)).driver;
+  return [entry(profile, true, own),
+    ...Array.from(friends.values(), runs => entry(newest(runs), false, runs)).sort((a, b) => a.name.localeCompare(b.name, 'de'))];
+}
+
+export function powerPerTonne(run) {
+  const weight = run?.car?.ps && runWeight(run);
+  return weight ? Math.round(run.car.ps / weight * 1000) : null;
+}
+
+// MARK: Streckenachse
+
+const START_GAP = 3, SPEED_GAP = 5, SAME_LENGTH = 0.05;
+
+/** Gefahrene Meter über die Zeit bis `end`, oder null, wenn das GPS-Tempo dafür nicht reicht. */
+export function distanceTrace(speed, end) {
+  const points = speed.filter(([t]) => t <= end);
+  if (!points.length || points[0][0] > START_GAP) return null;
+  let [t, v] = [0, points[0][1]], meters = 0;
+  const trace = [[0, 0]];
+  for (const [next, nextV] of [...points, [end, points.at(-1)[1]]]) {
+    if (next - t > SPEED_GAP) return null;
+    meters += (v + nextV) / 2 * (next - t);
+    trace.push([next, meters]);
+    [t, v] = [next, nextV];
+  }
+  return meters > 0 ? trace : null;
+}
+
+/** Erster Zeitpunkt, an dem `meters` erreicht sind. Im Stand bleiben die Meter gleich, dort zählt die Ankunft. */
+function timeOfMeters(trace, meters) {
+  const i = trace.findIndex(([, m]) => m >= meters);
+  if (i === 0) return trace[0][0];
+  const [t0, m0] = trace[i - 1], [t1, m1] = trace[i];
+  return t0 + (t1 - t0) * (meters - m0) / (m1 - m0);
+}
+
+/** Achse für den Vergleich zweier Fahrten `{ speed, end }`: gefahrene Meter, wenn beide dieselbe Länge haben, sonst Zeit. */
+export function alignRuns(a, b) {
+  const runs = [a, b], traces = runs.map(r => distanceTrace(r.speed, r.end));
+  const lengths = traces.map(t => t?.at(-1)[1]);
+  let reason = null;
+  if (!traces.every(Boolean)) reason = 'Nicht beide Fahrten haben durchgehendes GPS-Tempo, deshalb läuft der Vergleich über die Zeit.';
+  else if (Math.abs(lengths[0] - lengths[1]) > SAME_LENGTH * Math.max(...lengths))
+    reason = 'Die Längen der Fahrten unterscheiden sich um mehr als 5 %, deshalb läuft der Vergleich über die Zeit.';
+  if (reason) return { axis: 'time', reason, total: Math.max(a.end, b.end), timeAt: (index, x) => (x <= runs[index].end ? x : null) };
+  const total = (lengths[0] + lengths[1]) / 2;
+  const timeAt = (index, x) => timeOfMeters(traces[index], Math.min(Math.max(x / total, 0), 1) * lengths[index]);
+  return { axis: 'distance', reason, total, timeAt };
 }
