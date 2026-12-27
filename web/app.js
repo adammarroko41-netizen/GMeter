@@ -750,6 +750,7 @@ function showDetail() {
   // Importierte Fahrten lassen sich ansehen und löschen, aber nicht bearbeiten oder weitergeben.
   $('#editDetail').hidden = meta.mode !== 'car' || !!meta.imported;
   $('#shareBox').hidden = meta.mode !== 'car' || !!meta.imported || meta.status === 'recording';
+  $('#compareRun').hidden = meta.mode !== 'car' || meta.status === 'recording';
   for (const b of $$('[data-export]')) b.hidden = !!meta.imported;
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
     ${runInfo(meta, speed)}
@@ -821,7 +822,7 @@ function drawCharts() {
   $('#moment').textContent = text;
   $('#scrub').value = shown.t;
   $('#scrub').setAttribute('aria-valuetext', text);
-  for (const canvas of $$('.chart canvas')) {
+  for (const canvas of $$('#charts canvas')) {
     const i = +canvas.dataset.axis, [lo, hi] = detail.ranges[i], [x, w, h] = prepare(canvas);
     const px = t => LEFT + (t - from) / span * (w - LEFT), py = g => (hi - g) / (hi - lo) * (h - 18);
     const dim = color('--dim', canvas), line = color(canvas.dataset.color, canvas);
@@ -899,6 +900,178 @@ async function sendFile(content, name, type) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
+
+// MARK: Vergleichen
+
+const SAMPLES = 600, SPEED_HOLD = 5;
+let comparison = null; // { runs: [{ meta, curve, speed, end }, …], aligned, names, points, position }
+
+const trackOf = meta => sharing.trackKey(meta.run?.track);
+function pickRun() {
+  const { meta } = detail, same = m => trackOf(m) === trackOf(meta);
+  // `sessions` ist schon nach Datum sortiert, das bleibt innerhalb der Gruppen erhalten.
+  const others = sessions.filter(m => m.mode === 'car' && m.status !== 'recording' && m.id !== meta.id).sort((a, b) => same(b) - same(a));
+  $('#pickList').innerHTML = others.map(m => `<button data-id="${esc(m.id)}"><b>${esc(driverName(m))}</b> ${badge(m)}
+    <small>${esc(m.run?.track || 'Ohne Streckennamen')} · ${timeOf(m)} · ${dateText(m.date)}</small></button>`).join('')
+    || '<p>Noch keine zweite Auto-Fahrt vorhanden.</p>';
+  $('#pickDialog').showModal();
+}
+
+async function loadRun(meta) {
+  const { samples, speed } = await loadSession(meta);
+  const curve = core.makeCurve(samples, meta.calibration, meta.mode);
+  return { meta, curve, speed, end: meta.run?.end ?? curve.at(-1)?.t ?? 0 };
+}
+
+/** Kräfte und Tempo einer Fahrt zur Zeit `t`, wo nichts gemessen wurde `null`. */
+function sampleRun({ curve, speed }, t) {
+  const k = indexAt(curve, t), a = curve[k - 1], b = curve[k];
+  const near = !a || (b && b.t - t < t - a.t) ? b : a;
+  const point = near && Math.abs(near.t - t) <= core.GAP ? near : null;
+  const j = speed.findIndex(([at]) => at >= t), [t1, v1] = speed[j] ?? [], [t0, v0] = speed[j - 1] ?? [];
+  const v = t1 === t ? v1 : t1 - t0 <= SPEED_HOLD ? v0 + (v1 - v0) * (t - t0) / (t1 - t0) : null;
+  return { v: point?.v ?? null, segment: point?.segment, speed: v };
+}
+
+async function openComparison(first, second) {
+  const own = comparison = {};
+  $('#compareTitle').textContent = titleOf(first);
+  $('#compareLoading').hidden = false;
+  $('#compareBody').hidden = true;
+  $('#compare').hidden = false;
+  $('#compare').scrollTop = 0;
+  $('#closeCompare').focus();
+  try {
+    const runs = await Promise.all([first, second].map(loadRun));
+    if (comparison !== own) return;
+    const aligned = sharing.alignRuns(...runs);
+    // Einmal abtasten, Regler und Drehen zeichnen nur neu. Außerhalb der Fahrt (`null`) ist sie schon im Ziel.
+    const points = runs.map((run, index) => Array.from({ length: SAMPLES }, (_, i) => {
+      const t = aligned.timeAt(index, aligned.total * (i / (SAMPLES - 1)));
+      return t === null ? null : sampleRun(run, t);
+    }));
+    const drivers = runs.map(r => driverName(r.meta));
+    const names = drivers.map((name, i) => ({ name, date: drivers[0] === drivers[1] ? dateText(runs[i].meta.date) : '' }));
+    Object.assign(own, { runs, aligned, names, points, position: 0 });
+    showComparison();
+  } catch (error) {
+    if (comparison !== own) return;
+    $('#compareLoading').hidden = true;
+    message(`Messwerte nicht lesbar: ${error.message}`);
+  }
+}
+
+const stroke = i => `<i class="stroke${i ? ' second' : ''}" aria-hidden="true"></i>`;
+function showComparison() {
+  const { runs, aligned, names } = comparison, metas = runs.map(r => r.meta);
+  const hints = [];
+  if (trackOf(metas[0]) !== trackOf(metas[1])) hints.push(`Verschiedene Strecken: ${metas.map(m => m.run?.track || 'ohne Streckennamen').join(' und ')}.`);
+  if (metas.every(m => m.run) && metas[0].run.surface !== metas[1].run.surface) hints.push('Verschiedene Fahrbahn: einmal trocken, einmal nass.');
+  metas.forEach((m, i) => {
+    if (m.summary.mountMoved) hints.push(`Bei ${[names[i].name, names[i].date].filter(Boolean).join(', ')} war das Handy gekippt oder verrutscht. Die Werte können falsch sein.`);
+  });
+  const row = (label, value) => `<tr><th scope="row">${label}</th>${runs.map(r => `<td>${esc(value(r) ?? '–')}</td>`).join('')}</tr>`;
+  // Aus den angezeigten Zehnteln, sonst passt der Unterschied nicht zu den Zeiten darüber.
+  const [a, b] = metas.map(m => (m.run?.end == null ? null : Math.round(m.run.end * 10)));
+  const gap = a === null || b === null ? null : a - b;
+  const difference = !gap ? `<td colspan="2">${gap === 0 ? 'gleich schnell' : '–'}</td>`
+    : [gap < 0, gap > 0].map(faster => `<td>${faster ? `${oneDigit.format(Math.abs(gap) / 10)} s schneller` : ''}</td>`).join('');
+  $('#compareTable').innerHTML = `${[...hints.map(h => `<p class="warning">⚠︎ ${esc(h)}</p>`), aligned.reason && `<p class="hint">${aligned.reason}</p>`].filter(Boolean).join('')}
+    <table class="versus"><thead><tr><td></td>${names.map((n, i) => `<th scope="col">${stroke(i)}${esc(n.name)} ${badge(metas[i])}<small>${n.date}</small></th>`).join('')}</tr></thead><tbody>
+    ${row('Zeit', r => timeOf(r.meta))}<tr><td></td>${difference}</tr>
+    ${row('Auto', r => r.meta.run?.car?.model)}${row('PS je Tonne', r => sharing.powerPerTonne(r.meta.run))}
+    ${row('Höchsttempo', r => (r.speed.length ? `${Math.round(Math.max(...r.speed.map(s => s[1])) * 3.6)} km/h` : null))}
+    ${[['Gas', 'accelerating'], ['Bremsen', 'braking'], ['Links', 'left'], ['Rechts', 'right']].map(([label, key]) =>
+      row(label, r => (r.meta.summary.held?.[key] == null ? null : `${gText(r.meta.summary.held[key])} G`))).join('')}</tbody></table>`;
+  $('#compareValues').innerHTML = names.map((n, i) => `<p>${stroke(i)}<b>${esc(n.name)}</b> ${esc(n.date)}<span></span></p>`).join('');
+  const slider = $('#compareScrub');
+  slider.max = SAMPLES - 1;
+  slider.value = 0;
+  slider.setAttribute('aria-label', aligned.axis === 'distance' ? 'Stelle auf der Strecke' : 'Zeitpunkt der Fahrten');
+  $('#estimated').hidden = aligned.axis !== 'distance';
+  $('#compare canvas[data-key=speed]').parentElement.hidden = !runs.some(r => r.speed.length);
+  $('#compareLoading').hidden = true;
+  $('#compareBody').hidden = false;
+  drawComparison();
+}
+
+function drawComparison() {
+  if (!comparison?.points) return;
+  const { aligned, names, points, position } = comparison, distance = aligned.axis === 'distance';
+  const total = aligned.total || 1, at = i => aligned.total * (i / (SAMPLES - 1));
+  const place = distance ? `${Math.round(at(position))} m` : track.runTimeText(at(position));
+  const texts = points.map(p => {
+    const s = p[position], kmh = s?.speed == null ? null : `${Math.round(s.speed * 3.6)} km/h`;
+    return !s ? 'schon im Ziel' : s.v ? track.describe(s.v, s.speed) : kmh ?? '–';
+  });
+  $('#place').textContent = place;
+  $$('#compareValues span').forEach((span, i) => { span.textContent = texts[i]; });
+  $('#compareScrub').setAttribute('aria-valuetext', [place, ...texts.map((t, i) => `${names[i].name}: ${t}`)].join(', '));
+
+  for (const canvas of $$('#compare canvas')) {
+    if (canvas.parentElement.hidden) continue;
+    const key = canvas.dataset.key, isSpeed = key === 'speed';
+    const value = isSpeed ? s => (s?.speed == null ? null : s.speed * 3.6) : s => s?.v?.[key] ?? null;
+    // Beide Fahrten teilen sich eine Skala.
+    const [lo, hi] = points.flat().reduce(([low, high], s) => {
+      const v = value(s);
+      return v === null ? [low, high] : [Math.min(low, v), Math.max(high, v)];
+    }, isSpeed ? [0, 10] : [-.5, .5]).map(x => x * 1.05);
+    const [x, w, h] = prepare(canvas);
+    const px = i => LEFT + at(i) / total * (w - LEFT), py = v => (hi - v) / (hi - lo) * (h - 18);
+    const dim = color('--dim', canvas);
+    x.fillStyle = x.strokeStyle = dim;
+    x.textBaseline = 'middle';
+    const step = [.5, 1, 2, 5, 10, 20, 50, 100, 200].find(s => (hi - lo) / s <= 5) ?? 500;
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      x.globalAlpha = Math.abs(v) < 1e-9 ? .8 : .25;
+      x.fillRect(LEFT, py(v), w - LEFT, 1);
+      x.globalAlpha = 1;
+      x.fillText(isSpeed ? String(v) : oneDigit.format(v + 0), 0, Math.max(7, py(v)));
+    }
+    const ticks = distance ? [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000] : [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+    const tick = ticks.find(s => s >= total / 5) ?? total / 5;
+    x.textAlign = 'center';
+    for (let t = 0; t <= total; t += tick) x.fillText(distance ? `${t} m` : durationText(t), Math.min(w - 20, Math.max(LEFT + 10, LEFT + t / total * (w - LEFT))), h - 6);
+    x.textAlign = 'left';
+    const lines = [color('--blue', canvas), color('--orange', canvas)];
+    x.lineWidth = 2;
+    x.lineJoin = 'round';
+    points.forEach((p, run) => {
+      x.strokeStyle = lines[run];
+      x.setLineDash(run ? [6, 4] : []);
+      x.beginPath();
+      let last = null;
+      p.forEach((s, i) => {
+        const v = value(s);
+        // Lücken in der Messung unterbrechen die Linie.
+        if (v !== null && last !== null && (isSpeed || s.segment === last.segment)) x.lineTo(px(i), py(v));
+        else if (v !== null) x.moveTo(px(i), py(v));
+        last = v === null ? null : s;
+      });
+      x.stroke();
+    });
+    x.setLineDash([]);
+    x.fillStyle = dim;
+    x.fillRect(px(position), 0, 1, h - 18);
+    points.forEach((p, run) => {
+      const v = value(p[position]);
+      if (v === null) return;
+      x.fillStyle = lines[run]; x.beginPath(); x.arc(px(position), py(v), 4, 0, 7); x.fill();
+    });
+  }
+}
+
+$('#compareRun').onclick = pickRun;
+$('#pickList').onclick = e => {
+  const id = e.target.closest('[data-id]')?.dataset.id;
+  if (!id) return;
+  $('#pickDialog').close();
+  openComparison(detail.meta, sessions.find(s => s.id === id));
+};
+$('#closeCompare').onclick = () => { $('#compare').hidden = true; comparison = null; message(''); $('#compareRun').focus(); };
+$('#compareScrub').oninput = e => { comparison.position = +e.target.value; drawComparison(); };
+addEventListener('resize', drawComparison);
 
 // MARK: Autos
 
@@ -1139,7 +1312,7 @@ $('#scrub').oninput = e => {
   drawCharts();
 };
 $('#position').oninput = e => { detail.position = +e.target.value; drawCharts(); };
-for (const canvas of $$('.chart canvas')) canvas.onclick = e => {
+for (const canvas of $$('#charts canvas')) canvas.onclick = e => {
   detail.selected = detail.position + (e.offsetX - LEFT) / (canvas.clientWidth - LEFT) * visible();
   drawCharts();
 };

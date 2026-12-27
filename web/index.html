@@ -150,6 +150,7 @@
   <div class="message" role="status"></div>
   <div id="detailBody"></div>
   <button id="editDetail">Angaben bearbeiten</button>
+  <button id="compareRun">Vergleichen</button>
   <div id="shareBox" class="buttons stacked" hidden>
     <button id="shareRun">Fahrt teilen</button>
     <p class="hint">Mit dabei: Name, Bild, Auto, Angaben zur Fahrt, Datum, Kräfte und Tempo. Nie deine Position.</p>
@@ -171,6 +172,29 @@
   </div>
   <button class="danger" id="delete">Session löschen</button>
 </div>
+
+<div id="compare" class="page" hidden>
+  <div><button class="link" id="closeCompare">‹ Zurück</button></div>
+  <h2 id="compareTitle"></h2>
+  <div class="message" role="status"></div>
+  <p id="compareLoading" class="dim">Wird geladen …</p>
+  <div id="compareBody" hidden>
+    <div id="compareTable"></div>
+    <input type="range" id="compareScrub" min="0" step="1">
+    <p id="place"></p>
+    <div id="compareValues"></div>
+    <p class="hint" id="estimated">Die Strecke ist aus dem GPS-Tempo geschätzt.</p>
+    <div class="chart"><p><b>Längs (+ Gas, − Bremse)</b></p><canvas data-key="0" role="img" aria-label="Diagramm Längskräfte beider Fahrten, Werte über den Regler"></canvas></div>
+    <div class="chart"><p><b>Quer (+ rechts, − links)</b></p><canvas data-key="1" role="img" aria-label="Diagramm Querkräfte beider Fahrten, Werte über den Regler"></canvas></div>
+    <div class="chart"><p><b>Tempo in km/h</b></p><canvas data-key="speed" role="img" aria-label="Diagramm Tempo beider Fahrten, Werte über den Regler"></canvas></div>
+  </div>
+</div>
+
+<dialog id="pickDialog">
+  <h2>Womit vergleichen?</h2>
+  <div id="pickList"></div>
+  <form method="dialog" class="buttons stacked"><button>Abbrechen</button></form>
+</dialog>
 
 <dialog id="safety">
   <h2>Handy sicher fixiert?</h2>
