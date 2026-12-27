@@ -99,3 +99,11 @@ test('Export', () => {
   assert.ok(csv[1].startsWith('0.000000,sensor,0.500000,0.000000,0.000000,0.500000'));
   assert.equal(JSON.parse(c.exportSession(meta, samples, 'json')).samples[1].long_g, 0.5);
 });
+
+test('Kreis zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve links', () => {
+  // Bildschirm: x nach rechts, y nach unten.
+  near(c.circleOffset([1, 0]), [0, 1]);
+  near(c.circleOffset([-1, 0]), [0, -1]);
+  near(c.circleOffset([0, 1]), [-1, 0]);
+  near(c.circleOffset([0, -1]), [1, 0]);
+});

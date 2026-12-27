@@ -65,7 +65,7 @@ In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt de
 2. **Sensor einschalten** antippen und den Zugriff erlauben. Das ist nach jedem Öffnen nötig.
 3. **Handy einmessen**, sobald es fest in der Halterung sitzt. In der iPhone-App heißt das „Montage nullen“.
 
-Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
+Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Der Punkt im Kreis zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve links, Linkskurve rechts. In der iPhone-App ist es umgekehrt. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
 
 ### Automatische Fahrt
 
@@ -91,7 +91,7 @@ Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt vo
 
 ### Vor der ersten Fahrt
 
-Im Stand prüfen: einmessen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
+Im Stand prüfen: einmessen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen. Zu Beginn jeder Bewegung geht der Punkt in die Gegenrichtung.
 
 ## Mit Xcode installieren
 
