@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from './core.js';
-import { MAX_BYTES, ShareError, decodeRun, encodeRun } from './share.js';
+import { MAX_BYTES, ShareError, alignRuns, bestTimes, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
+  trackKey } from './share.js';
 
 const max = { id: '11111111-2222-3333-4444-555555555555', name: 'Max', photo: 'data:image/jpeg;base64,/9j/4AAQ' };
 const car = { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', model: 'Golf', engine: '2.0 TDI', ps: 150,
@@ -123,4 +124,75 @@ test('Unbekannte Felder verlassen das Gerät nicht', () => {
   meta.calibration.secret = meta.run.secret = 1;
   meta.run.car = { ...car, secret: 1 };
   assert.doesNotMatch(encodeRun(meta, data, { ...max, secret: 1 }), /secret/);
+});
+
+/** Gleichbleibendes Tempo, jede Sekunde gemeldet. */
+const steady = (speed, seconds) => ({ speed: Array.from({ length: seconds + 1 }, (_, i) => [i, speed]), end: seconds });
+const meta = (track, end, more = {}, extra = {}) =>
+  ({ mode: 'car', origin: 'sensor', status: 'complete', run: { track, end, surface: 'dry', ...more }, ...extra });
+
+test('Streckennamen ohne Rücksicht auf Schreibweise und Leerzeichen', () =>
+  assert.equal(trackKey('  Hof   Strecke ÄÖ '), 'hof strecke äö'));
+test('Bestzeit je Strecke', () => {
+  assert.deepEqual(bestTimes([meta('Hof', 73), meta(' hof ', 72.4, { surface: 'wet' }), meta('HOF', 12, { counts: false }),
+    meta('Hof', 10, {}, { origin: 'demo' }), meta('Hof', 11, {}, { status: 'recording' }), meta('Hof', null), meta('', 5),
+    { mode: 'car', status: 'complete' }]),
+  [{ track: 'hof', seconds: 72.4, wet: true }]);
+});
+test('Bestzeiten sind nach Strecke sortiert', () =>
+  assert.deepEqual(bestTimes([meta('Ring', 50), meta('Über  Land', 40), meta('Hof', 60)]).map(b => b.track), ['Hof', 'Ring', 'Über Land']));
+test('Fahrer nach Kennung, neuestes Profil gilt', () => {
+  const me = { id: 'ich', name: 'Adam', photo: null };
+  const from = (id, name, sharedAt, more = {}) => meta('Hof', 70, {}, { imported: true, driver: { id, name, photo: name }, sharedAt, ...more });
+  // zwei importierte von Max (alt „Max“, neu „Maxi“), eine von einem zweiten „Max“, eine eigene, eine eigene importierte
+  const metas = [from('a', 'Maxi', '2026-12-03T00:00:00.000Z'), from('a', 'Max', '2026-12-02T00:00:00.000Z'),
+    from('b', 'Max', '2026-12-01T00:00:00.000Z'), meta('Hof', 80), from('ich', 'Alt', '2026-12-01T00:00:00.000Z')];
+  const list = listDrivers(metas, me);
+  assert.deepEqual(list.map(d => [d.name, d.own, d.runs]), [['Adam', true, 2], ['Max', false, 1], ['Maxi', false, 2]]);
+  assert.equal(list[0].photo, null);
+  assert.equal(list[2].photo, 'Maxi');
+  assert.equal(list[0].best[0].seconds, 70);
+  assert.deepEqual(listDrivers([], me), [{ ...me, own: true, runs: 0, best: [] }]);
+  assert.equal(listDrivers([from('a', 'Max', '2026-12-01T00:00:00.000Z', { origin: 'demo' })], me)[1].runs, 0);
+});
+test('Strecke aus Tempo', () => {
+  assert.equal(distanceTrace([[0, 0], [1, 10], [2, 10], [3, 0]], 3).at(-1)[1], 20);
+  assert.equal(distanceTrace([[0, 0], [1, 10], [9, 10]], 9), null); // Ausfall über 5 s
+  assert.equal(distanceTrace([[0, 0], [1, 10]], 20), null); // Ende fehlt
+  assert.equal(distanceTrace([[4, 10], [5, 10]], 5), null); // Anfang fehlt
+  assert.equal(distanceTrace([[0, 0], [1, 0]], 1), null); // Länge 0
+  assert.equal(distanceTrace([], 10), null);
+  assert.deepEqual(distanceTrace([[1, 10], [2, 10], [9, 10]], 4).at(-1), [4, 40]); // nach dem Ende zählt nichts
+});
+test('Gleiche Strecke läuft über Meter, Start und Ende fallen zusammen', () => {
+  const fast = steady(20, 10), slow = steady(10, 20); // Tempo, Dauer
+  const r = alignRuns(fast, slow);
+  assert.equal(r.axis, 'distance');
+  assert.equal(r.reason, null);
+  near(r.total, 200, 0.1);
+  near(r.timeAt(0, 100), 5, 0.01);
+  near(r.timeAt(1, 100), 10, 0.01);
+  near(r.timeAt(1, r.total), 20, 0.01);
+});
+test('Halt unterwegs ergibt keine ungültige Zeit', () => {
+  const stop = { speed: [[0, 10], [1, 10], [2, 0], [3, 0], [4, 0], [5, 10], [6, 10]], end: 6 };
+  const r = alignRuns(stop, stop);
+  near(r.timeAt(0, 15), 2, 1e-9);
+  near(r.timeAt(0, 17.5), 4.5, 1e-9);
+  for (let x = 0; x <= r.total; x += 0.5) assert.ok(Number.isFinite(r.timeAt(0, x)), `bei ${x} m`);
+});
+test('Sonst läuft der Vergleich über die Zeit, mit Grund', () => {
+  const other = alignRuns(steady(20, 10), steady(20, 11));
+  assert.equal(other.axis, 'time');
+  assert.equal(other.total, 11);
+  assert.match(other.reason, /mehr als 5 %/);
+  assert.equal(other.timeAt(0, 10.5), null);
+  assert.equal(other.timeAt(1, 10.5), 10.5);
+  assert.match(alignRuns(steady(20, 10), { speed: [], end: 10 }).reason, /GPS-Tempo/);
+});
+test('PS je Tonne', () => {
+  assert.equal(powerPerTonne({ car: { ps: 230 }, weight: 1400 }), 164);
+  assert.equal(powerPerTonne({ car: null }), null);
+  assert.equal(powerPerTonne({ car: { ps: 230, mass: null } }), null);
+  assert.equal(powerPerTonne(undefined), null);
 });
