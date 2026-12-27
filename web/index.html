@@ -57,6 +57,9 @@
 <main id="sessions" hidden>
   <header><h1>Sessions</h1></header>
   <div class="message" role="status"></div>
+  <div class="buttons stacked"><button id="pickRun">Fahrt importieren</button></div>
+  <input type="file" id="runFile" accept=".json,application/json" multiple hidden>
+  <p class="hint">In WhatsApp ‚In Dateien sichern‘ wählen, dann hier öffnen.</p>
   <ul id="list"></ul>
 </main>
 
@@ -147,6 +150,10 @@
   <div class="message" role="status"></div>
   <div id="detailBody"></div>
   <button id="editDetail">Angaben bearbeiten</button>
+  <div id="shareBox" class="buttons stacked" hidden>
+    <button id="shareRun">Fahrt teilen</button>
+    <p class="hint">Mit dabei: Name, Bild, Auto, Angaben zur Fahrt, Datum, Kräfte und Tempo. Nie deine Position.</p>
+  </div>
   <div id="charts" hidden>
     <h3>Zeitverlauf</h3>
     <p id="moment"></p>

@@ -64,7 +64,10 @@ database.catch(() => {}); // Der erste Zugriff meldet den Fehler.
 async function transaction(mode, work) {
   const tx = (await database).transaction(['meta', 'chunks', 'cars'], mode);
   const finished = new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = tx.onerror = () => fail(tx.error ?? new Error('Speichern abgebrochen')); });
-  const [result] = await Promise.all([work(tx.objectStore('meta'), tx.objectStore('chunks'), tx.objectStore('cars')), finished]);
+  // Wirft `work` nach dem ersten Schreiben, darf nichts davon stehen bleiben.
+  const worked = (async () => work(tx.objectStore('meta'), tx.objectStore('chunks'), tx.objectStore('cars')))()
+    .catch(error => { try { tx.abort(); } catch { /* schon abgebrochen */ } throw error; });
+  const [result] = await Promise.all([worked, finished]);
   return result;
 }
 const saveMeta = meta => transaction('readwrite', m => done(m.put(meta)));
@@ -83,6 +86,17 @@ const deleteCar = id => transaction('readwrite', (_, __, cars) => done(cars.dele
 const deleteSession = id => transaction('readwrite', async (m, c) => {
   m.delete(id);
   for (const key of await done(c.index('session').getAllKeys(id))) c.delete(key);
+});
+/** Ersetzt eine ältere importierte Fassung, nie eine eigene Fahrt. Prüfen und Schreiben in einer Transaktion. */
+const importRun = ({ meta, data }) => transaction('readwrite', async (m, c) => {
+  const old = await done(m.get(meta.id));
+  if (old && !old.imported) throw new sharing.ShareError('Das ist deine eigene Fahrt.');
+  if (old?.sharedAt > meta.sharedAt) throw new sharing.ShareError('Du hast schon eine neuere Fassung dieser Fahrt.');
+  for (const key of await done(c.index('session').getAllKeys(meta.id))) c.delete(key);
+  m.put(meta);
+  c.add({ session: meta.id, data: Float64Array.from(data.samples.flatMap(s => [s.t, ...s.u, ...s.g])),
+    ...(data.speed.length && { speed: Float64Array.from(data.speed.flat()) }) });
+  return old ? 'replaced' : 'new';
 });
 async function finalize(meta, status) {
   const finished = { ...meta, status, summary: core.analyze((await loadSession(meta)).samples, meta.calibration, meta.mode) };
@@ -733,7 +747,10 @@ function showDetail() {
   const { peak, held, mountMoved: moved, duration } = meta.summary;
   const cell = (g, sign) => g == null ? '<td>–</td>' : `<td><b>${gText(g, sign)} G</b><small>${oneDigit.format(Math.round(g * core.G * 10) / 10 + 0)} m/s²</small></td>`;
   $('#detailTitle').textContent = titleOf(meta);
-  $('#editDetail').hidden = meta.mode !== 'car';
+  // Importierte Fahrten lassen sich ansehen und löschen, aber nicht bearbeiten oder weitergeben.
+  $('#editDetail').hidden = meta.mode !== 'car' || !!meta.imported;
+  $('#shareBox').hidden = meta.mode !== 'car' || !!meta.imported || meta.status === 'recording';
+  for (const b of $$('[data-export]')) b.hidden = !!meta.imported;
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
     ${runInfo(meta, speed)}
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
@@ -760,7 +777,7 @@ async function openDetail(meta) {
   detail = { meta };
   showDetail();
   $('#charts').hidden = true;
-  for (const b of $$('[data-export]')) b.disabled = true;
+  for (const b of $$('[data-export], #shareRun')) b.disabled = true;
   $('#detail').hidden = false;
   $('#detail').scrollTop = 0;
   const own = detail;
@@ -770,7 +787,7 @@ async function openDetail(meta) {
     const curve = core.makeCurve(samples, meta.calibration, meta.mode);
     const ranges = [0, 1, 2].map(i => curve.reduce(([lo, hi], p) => [Math.min(lo, p.v[i]), Math.max(hi, p.v[i])], [-.5, .5]).map(x => x * 1.05));
     Object.assign(detail, { samples, speed, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
-    for (const b of $$('[data-export]')) b.disabled = !samples.length;
+    for (const b of $$('[data-export], #shareRun')) b.disabled = !samples.length;
     $('[name=window][value=""]').checked = true;
     $('#charts').hidden = curve.length < 2;
     $('#scrub').max = detail.total;
@@ -854,11 +871,27 @@ function drawCharts() {
   }
 }
 
-async function share(kind) {
-  const { meta, samples } = detail, d = new Date(meta.date), pad = n => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
-  const name = `GMeter_${stamp}_${MODES[meta.mode].toLowerCase()}${meta.origin === 'demo' ? '_DEMO' : ''}.${kind}`;
-  const file = new File([core.exportSession(meta, samples, kind)], name, { type: kind === 'csv' ? 'text/csv' : 'application/json' });
+/** Tag und Uhrzeit für Dateinamen, in Ortszeit. */
+function stampOf(iso) {
+  const d = new Date(iso), pad = n => String(n).padStart(2, '0');
+  return [`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`];
+}
+function share(kind) {
+  const { meta, samples } = detail;
+  const name = `GMeter_${stampOf(meta.date).join('_')}_${MODES[meta.mode].toLowerCase()}${meta.origin === 'demo' ? '_DEMO' : ''}.${kind}`;
+  return sendFile(core.exportSession(meta, samples, kind), name, kind === 'csv' ? 'text/csv' : 'application/json');
+}
+/** Ohne Warten vor `navigator.share`, sonst öffnet iOS das Teilen-Menü nicht. */
+function shareRun() {
+  const { meta, samples, speed } = detail;
+  let text;
+  try { text = sharing.encodeRun(meta, { samples, speed }, profile); } catch (error) { return message(error.message); }
+  const part = value => String(value ?? '').normalize('NFC').replace(/[^\p{L}\p{Nd}]+/gu, '-').replace(/^-|-$/g, '');
+  const name = ['GMeter', part(profile.name), part(meta.run?.track), stampOf(meta.date)[0], meta.origin === 'demo' && 'DEMO'].filter(Boolean).join('_');
+  return sendFile(text, `${name}.json`, 'application/json');
+}
+async function sendFile(content, name, type) {
+  const file = new File([content], name, { type });
   if (navigator.canShare?.({ files: [file] })) {
     try { return await navigator.share({ files: [file] }); } catch (error) { if (error.name === 'AbortError') return; }
   }
@@ -1025,6 +1058,30 @@ $('#profileForm').onsubmit = e => {
   renderDrivers();
 };
 
+// MARK: Import
+
+$('#pickRun').onclick = () => $('#runFile').click();
+$('#runFile').onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = ''; // Dieselbe Datei soll sich noch einmal wählen lassen.
+  if (!files.length) return;
+  $('#pickRun').disabled = true;
+  message('');
+  const count = { new: 0, replaced: 0 }, failed = [];
+  for (const file of files) {
+    try {
+      if (file.size > sharing.MAX_BYTES) throw new sharing.ShareError('Die Datei ist größer als 10 MB.');
+      count[await importRun(sharing.decodeRun(await file.text()))] += 1;
+    } catch (error) {
+      failed.push(`${file.name}: ${error instanceof sharing.ShareError ? '' : 'Import fehlgeschlagen: '}${error.message}`);
+    }
+  }
+  await reloadSessions();
+  const counted = (n, verb) => n > 0 && `${n} ${n === 1 ? 'Fahrt' : 'Fahrten'} ${verb}.`;
+  message([counted(count.new, 'importiert'), counted(count.replaced, 'ersetzt'), ...failed].filter(Boolean).join(' '));
+  $('#pickRun').disabled = false;
+};
+
 // MARK: Bedienung
 
 for (const tab of $$('nav button')) tab.onclick = () => {
@@ -1068,6 +1125,7 @@ $('#delete').onclick = async () => {
   reloadSessions();
 };
 for (const b of $$('[data-export]')) b.onclick = () => share(b.dataset.export);
+$('#shareRun').onclick = shareRun;
 for (const input of $$('[name=window]')) input.onchange = () => {
   detail.window = input.value ? +input.value : null;
   // Um den angetippten Zeitpunkt herum vergrößern.
