@@ -10,8 +10,10 @@ const DAMAGED = 'Die Datei ist beschädigt.';
 const NEWER = 'Die Datei kommt aus einer neueren Version. Öffne GMeter zweimal mit Internet und versuche es noch einmal.';
 const TOO_LONG = 'Die Fahrt ist zu lang zum Teilen.';
 const ONLY_CAR = 'Nur Auto-Fahrten lassen sich teilen.';
+const TOO_SHORT = 'Die Fahrt hat zu wenige Messwerte zum Teilen.';
+const NOT_SHAREABLE = 'Diese Fahrt lässt sich nicht teilen.';
 
-const MAX_TIME = 14400;
+const MAX_TIME = 14400, MAX_SPEED = 150;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const NO_RUN = { auto: false, end: null, track: '', car: null, fuelPercent: null, passengers: 0, load: 0, surface: 'dry', weight: null };
@@ -22,16 +24,24 @@ const time = round(6), force = round(5), tempo = round(2);
 
 export function encodeRun(meta, data, profile, sharedAt = new Date().toISOString()) {
   if (meta.mode !== 'car') throw new ShareError(ONLY_CAR);
-  const { driver, ...run } = meta.run ?? NO_RUN; // Der Fahrer steht nur im Profil.
-  const text = JSON.stringify({
-    format: 'gmeter-run', version: 1, sharedAt, driver: { id: profile.id, name: profile.name, photo: profile.photo },
-    id: meta.id, date: meta.date, origin: meta.origin, sampleRate: meta.sampleRate, calibration: meta.calibration,
-    run: { ...run, end: run.end === null ? null : time(run.end) },
-    samples: data.samples.flatMap(s => [time(s.t), ...s.u.map(force), ...s.g.map(force)]),
-    speed: data.speed.flatMap(([t, v]) => [time(t), tempo(v)]),
-  });
-  if (tooBig(text)) throw new ShareError(TOO_LONG);
-  return text;
+  if (data.samples.length < 2) throw new ShareError(TOO_SHORT);
+  if (time(data.samples.at(-1).t) > MAX_TIME) throw new ShareError(TOO_LONG);
+  try {
+    const run = runFrom(meta.run ?? NO_RUN, 0); // Nur bekannte Felder verlassen das Gerät.
+    if (run.end !== null) run.end = time(run.end);
+    const text = JSON.stringify({
+      format: 'gmeter-run', version: 1, sharedAt, driver: { id: profile.id, name: profile.name, photo: profile.photo },
+      id: meta.id, date: meta.date, origin: meta.origin, sampleRate: meta.sampleRate,
+      calibration: calibrationFrom(meta.calibration), run,
+      samples: data.samples.flatMap(s => [time(s.t), ...s.u.map(force), ...s.g.map(force)]),
+      // Ein GPS-Ausreißer soll nicht die ganze Fahrt unlesbar machen.
+      speed: data.speed.filter(([, v]) => tempo(v) <= MAX_SPEED).flatMap(([t, v]) => [time(t), tempo(v)]),
+    });
+    decodeRun(text); // Nie verschicken, was der Empfänger nicht öffnen kann.
+    return text;
+  } catch (error) {
+    throw error.message === TOO_LONG ? error : new ShareError(NOT_SHAREABLE);
+  }
 }
 
 // MARK: Prüfung
@@ -69,6 +79,8 @@ function runFrom(r, lastTime) {
   return run;
 }
 
+const calibrationFrom = c => ({ restForce: vector(c.restForce, 0.5, 1.5), forward: vector(c.forward, 0.9, 1.1), date: date(c.date) });
+
 function samplesFrom(flat) {
   need(list(flat).length % 7 === 0 && flat.length >= 14);
   const samples = [];
@@ -87,7 +99,7 @@ function speedFrom(flat) {
   for (let i = 0; i < flat.length; i += 2) {
     const t = number(flat[i], 0, MAX_TIME);
     need(i === 0 || t >= flat[i - 2]);
-    speed.push([t, number(flat[i + 1], 0, 150)]);
+    speed.push([t, number(flat[i + 1], 0, MAX_SPEED)]);
   }
   return speed;
 }
@@ -100,8 +112,7 @@ export function decodeRun(text) {
   if (file.version > 1) throw new ShareError(NEWER);
   need(file.version === 1);
 
-  const driver = object(file.driver), c = object(file.calibration);
-  const calibration = { restForce: vector(c.restForce, 0.5, 1.5), forward: vector(c.forward, 0.9, 1.1), date: date(c.date) };
+  const driver = object(file.driver), calibration = calibrationFrom(object(file.calibration));
   const data = { samples: samplesFrom(file.samples), speed: speedFrom(file.speed) };
   const meta = {
     formatVersion: 1, id: id(file.id), date: date(file.date), mode: 'car', origin: oneOf(file.origin, 'sensor', 'demo'),

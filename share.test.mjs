@@ -84,6 +84,10 @@ test('Unbrauchbare Dateien werden abgelehnt', () => {
     'Modell leer': broken(f => { f.run.car.model = ' '; }),
     'Wertung': broken(f => { f.run.counts = 'nein'; }),
     'Fahrt fehlt': broken(f => { delete f.run; }),
+    'Bild zu groß': broken(f => { f.driver.photo = 'data:image/jpeg;base64,' + 'A'.repeat(40000); }),
+    'Ende zu spät': broken(f => { f.run.end = 14401; }),
+    'Tempozeit rückwärts': broken(f => { f.speed[4] = 0; }),
+    'Teilzeitpunkt': broken(f => { f.sharedAt = 'bald'; }),
   };
   for (const [name, text] of Object.entries(cases)) assert.throws(() => decodeRun(text), ShareError, name);
 });
@@ -100,4 +104,23 @@ test('Achterbahn und zu lange Fahrten lassen sich nicht teilen', () => {
 test('Fahrt ohne gemessene Abtastrate lässt sich teilen', () => {
   const { meta, data } = sample();
   assert.equal(decodeRun(encodeRun({ ...meta, sampleRate: 0 }, data, max)).meta.sampleRate, 0);
+});
+test('Was der Empfänger nicht lesen könnte, wird nicht geteilt', () => {
+  const { meta, data } = sample();
+  const [first, second] = data.samples;
+  assert.throws(() => encodeRun(meta, { ...data, samples: [first] }, max),
+    /zu wenige Messwerte/);
+  assert.throws(() => encodeRun(meta, { ...data, samples: [first, { ...second, t: 14401 }] }, max), /zu lang/);
+  assert.throws(() => encodeRun({ ...meta, run: { ...meta.run, weight: 1e9 } }, data, max), /lässt sich nicht teilen/);
+});
+test('GPS-Ausreißer beim Tempo werden weggelassen', () => {
+  const { meta, data } = sample();
+  const out = decodeRun(encodeRun(meta, { ...data, speed: [[0, 10], [1, 151], [2, 12]] }, max));
+  assert.deepEqual(out.data.speed, [[0, 10], [2, 12]]);
+});
+test('Unbekannte Felder verlassen das Gerät nicht', () => {
+  const { meta, data } = sample();
+  meta.calibration.secret = meta.run.secret = 1;
+  meta.run.car = { ...car, secret: 1 };
+  assert.doesNotMatch(encodeRun(meta, data, { ...max, secret: 1 }), /secret/);
 });
