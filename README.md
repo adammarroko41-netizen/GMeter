@@ -63,17 +63,18 @@ In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt de
 
 1. <https://adammarroko41-netizen.github.io/GMeter/> auf dem iPhone in Safari öffnen, **Teilen → Zum Home-Bildschirm**, und GMeter von dort starten.
 2. **Sensor einschalten** antippen und den Zugriff erlauben. Das ist nach jedem Öffnen nötig.
+3. **Handy einmessen**, sobald es fest in der Halterung sitzt. In der iPhone-App heißt das „Montage nullen“.
 
 Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
 
 ### Automatische Fahrt
 
-Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch starten und stoppen** einschalten, Auto und Strecke eintragen. Autos und Fahrername stehen im Tab **Fahrer**.
+Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch starten und stoppen** einschalten (am Anfang ist er an), Auto und Strecke eintragen. Autos und Fahrername stehen im Tab **Fahrer**.
 
 1. Im Stand bei laufendem Motor **Bereit machen** antippen, den Standort erlauben und das Handy nicht berühren, bis „Bereit“ erscheint.
 2. Losfahren startet die Zeit.
 3. Nach 3 s Stillstand wird gespeichert, auch nach einem Dreher. Der Stillstand zählt nicht zur Fahrzeit.
-4. Unter **Angaben bearbeiten** Tankstand, Mitfahrer, Zuladung und Fahrbahn ergänzen. Unter **Kurven ansehen** zeigt der Regler, was zu jedem Zeitpunkt wirkte.
+4. Unter **Angaben bearbeiten** Tankstand, Mitfahrer, Zuladung und Fahrbahn ergänzen. Unter **Auswertung ansehen** zeigt der Regler, was zu jedem Zeitpunkt wirkte.
 
 Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt von selbst, stoppen musst du von Hand. Gespeichert wird nur das Tempo, nie die Position.
 
@@ -90,7 +91,7 @@ Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt vo
 
 ### Vor der ersten Fahrt
 
-Im Stand prüfen: nullen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
+Im Stand prüfen: einmessen, dann das Handy leicht nach rechts, links, vorn und hinten bewegen und mit der Anzeige vergleichen.
 
 ## Mit Xcode installieren
 

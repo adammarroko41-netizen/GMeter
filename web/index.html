@@ -29,15 +29,15 @@
     <button class="primary" id="enable">Sensor einschalten</button>
   </section>
   <section id="needCalibration" class="empty" hidden>
-    <h2>Erst die Montage nullen</h2>
+    <h2>Erst das Handy einmessen</h2>
     <p>GMeter muss wissen, wie das Handy im Fahrzeug sitzt.</p>
-    <button class="primary calibrate">Montage nullen</button>
+    <button class="primary calibrate">Handy einmessen</button>
   </section>
   <div id="autoBox" class="card" hidden>
     <label class="line"><span>Automatisch starten und stoppen</span><input type="checkbox" id="auto"></label>
     <div id="autoFields" hidden>
       <label class="line"><span>Auto</span><select id="runCar"></select></label>
-      <label class="line"><span>Strecke</span><input id="runTrack" maxlength="60" autocomplete="off" placeholder="Name" list="tracks"></label>
+      <label class="line"><span>Strecke</span><input id="runTrack" maxlength="60" autocomplete="off" placeholder="Name eintragen" list="tracks"></label>
     </div>
   </div>
   <section id="values" hidden>
@@ -48,10 +48,10 @@
   <div class="controls">
     <div class="buttons">
       <button class="record" id="start">Start</button>
-      <button id="reset" aria-label="Peaks zurücksetzen">Zurücksetzen</button>
+      <button id="reset" aria-label="Höchstwerte zurücksetzen">Zurücksetzen</button>
     </div>
-    <p class="hint">⚠︎ Handy sicher fixieren. Nicht während der Fahrt bedienen. Erst stoppen, dann abnehmen.</p>
   </div>
+  <p class="hint">⚠︎ Handy sicher fixieren. Nicht während der Fahrt bedienen. Erst stoppen, dann abnehmen.</p>
 </main>
 
 <main id="sessions" hidden>
@@ -82,10 +82,10 @@
 <main id="settings" hidden>
   <header><h1>Einstellungen</h1></header>
   <div class="message" role="status"></div>
-  <h3>Montage</h3>
+  <h3>Handy in der Halterung</h3>
   <div class="card">
-    <div class="line"><span>Zuletzt genullt</span><span id="calibrated"></span></div>
-    <button class="line link calibrate">Montage nullen</button>
+    <div class="line"><span>Zuletzt eingemessen</span><span id="calibrated"></span></div>
+    <button class="line link calibrate">Handy einmessen</button>
   </div>
   <p class="hint">Gilt, solange das Handy unverändert in der Halterung sitzt.</p>
   <h3>Messung</h3>
@@ -95,7 +95,7 @@
   </div>
   <p class="hint">Die Abtastrate gibt der Browser vor. Bei gesperrtem Display oder in einer anderen App misst GMeter nicht weiter. Die Lücke wird in der Aufnahme vermerkt.</p>
   <h3>Daten</h3>
-  <p class="hint">Alle Aufnahmen bleiben auf diesem Gerät. Wer die Web-App oder die Websitedaten löscht, löscht auch die Aufnahmen. Wichtige Fahrten vorher als CSV teilen.</p>
+  <p class="hint">Alle Aufnahmen bleiben auf diesem Gerät. Wer die Web-App oder die Websitedaten löscht, löscht auch die Aufnahmen. Wichtige Fahrten vorher teilen und in Dateien sichern.</p>
 </main>
 
 <nav aria-label="Bereiche">
@@ -120,7 +120,7 @@
   <div class="status"><span id="elapsed"></span><span><span class="demo" hidden>DEMO</span> <span id="driveMode"></span></span></div>
   <div class="total">
     <div id="total" class="big">0,00</div>
-    <div class="sub"><span id="totalPeak"></span><button id="driveReset" aria-label="Peaks zurücksetzen">Zurücksetzen</button></div>
+    <div class="sub"><span id="totalPeak"></span><button id="driveReset" aria-label="Höchstwerte zurücksetzen">Zurücksetzen</button></div>
   </div>
   <div class="stage"><canvas class="circle" role="img" aria-label="G-Kreis"></canvas></div>
   <div class="foot">
@@ -139,23 +139,23 @@
   <div id="resultBody"></div>
   <div class="buttons stacked">
     <button id="editResult">Angaben bearbeiten</button>
-    <button class="primary" id="showCurves">Kurven ansehen</button>
+    <button class="primary" id="showCurves">Auswertung ansehen</button>
     <button id="closeResult">Fertig</button>
   </div>
 </div>
 
 <div id="detail" class="page" hidden>
   <div class="bar"><button class="link" id="closeDetail">‹ Zurück</button><h2 id="detailTitle"></h2>
-    <span><button class="link" data-export="csv">CSV</button> <button class="link" data-export="json">JSON</button></span></div>
+    <span></span></div>
   <div class="message" role="status"></div>
+  <div id="shareBox" class="buttons stacked" hidden>
+    <button class="primary" id="shareRun">Fahrt teilen</button>
+    <p class="hint">Mit dabei: Name, Bild, Auto, Angaben zur Fahrt, Datum, Kräfte und Tempo. Nie deine Position.</p>
+  </div>
   <div id="detailBody"></div>
   <button id="editDetail">Angaben bearbeiten</button>
   <button id="compareRun">Vergleichen</button>
   <button id="copyRun">Für Claude kopieren</button>
-  <div id="shareBox" class="buttons stacked" hidden>
-    <button id="shareRun">Fahrt teilen</button>
-    <p class="hint">Mit dabei: Name, Bild, Auto, Angaben zur Fahrt, Datum, Kräfte und Tempo. Nie deine Position.</p>
-  </div>
   <div id="charts" hidden>
     <h3>Zeitverlauf</h3>
     <p id="moment"></p>
@@ -170,6 +170,11 @@
     <div class="chart"><p><b>Vertikal</b><span></span></p><canvas data-axis="2" data-color="--purple"></canvas></div>
     <input type="range" id="position" min="0" step="any" value="0" aria-label="Ausschnitt verschieben">
     <p class="hint">Geglättet mit 5 Hz, Zeit ab Start. Antippen zeigt den Wert.</p>
+  </div>
+  <div id="rawBox">
+    <h3>Rohdaten</h3>
+    <div class="buttons"><button data-export="csv">CSV</button><button data-export="json">JSON</button></div>
+    <p class="hint">Alle Messwerte für Excel oder eigene Programme. GMeter kann diese Dateien nicht importieren.</p>
   </div>
   <button class="danger" id="delete">Session löschen</button>
 </div>
@@ -209,6 +214,7 @@
   <h2>Handy sicher fixiert?</h2>
   <p>Ein loses Handy wird bei starken G-Kräften zum Geschoss. Bediene GMeter nur im Stand oder als Beifahrer und beachte die Regeln von Strecke oder Park.</p>
   <p>Schalte im Kontrollzentrum die Ausrichtungssperre ein, sonst können starke Querkräfte das Bild drehen.</p>
+  <p id="safetyAuto" class="warning">Automatisch starten und stoppen: nur auf abgesperrter Strecke, nicht im öffentlichen Straßenverkehr.</p>
   <form method="dialog" class="buttons stacked">
     <button class="primary" value="ok">Ja, weiter</button><button value="cancel">Abbrechen</button>
   </form>
@@ -224,6 +230,7 @@
     <label class="line"><span>Zuladung in kg</span><input name="load" type="number" inputmode="numeric" min="0" max="1000"></label>
     <label class="line"><span>Fahrbahn</span><select name="surface"><option value="dry">trocken</option><option value="wet">nass</option></select></label>
     <label class="line"><span>Gewicht in kg</span><input name="weight" type="number" inputmode="numeric" min="200" max="7000"></label>
+    <p class="hint warning" id="tankHint" role="status" hidden>Der Tankstand ändert das Gewicht noch nicht: Bei diesem Auto fehlt die Tankgröße. Trag sie im Tab Fahrer nach.</p>
     <label class="line"><span>Zählt für die Bestzeit</span><input name="counts" type="checkbox"></label>
     <p class="hint">Bei abgebrochenen Fahrten ausschalten.</p>
     <p class="hint">Gewicht leer lassen, dann rechnet GMeter mit 75 kg je Mitfahrer. Autos legst du im Tab Fahrer an.</p>
@@ -262,13 +269,13 @@
 </dialog>
 
 <dialog id="calibration">
-  <h2>Montage nullen</h2>
+  <h2>Handy einmessen</h2>
   <p class="demo-note" hidden><span class="demo">DEMO</span> Simulierte Montage: Rückseite nach vorn</p>
   <p class="error" role="alert"></p>
   <div data-step="intro">
     <h3>Schritt 1 von 2: Stand</h3>
     <ol><li>Handy fest in die Halterung setzen</li><li>Auf ebener Fläche anhalten</li><li>Handy nicht berühren, bis die Messung fertig ist</li></ol>
-    <button class="primary" id="measure">Nullpunkt messen</button>
+    <button class="primary" id="measure">Messung starten</button>
   </div>
   <div data-step="measuring"><h3>Schritt 1 von 2: Stand</h3><p>Nicht bewegen …</p><progress max="1"></progress></div>
   <div data-step="direction">
@@ -286,7 +293,7 @@
   </div>
   <div data-step="learning"><h3>Schritt 2 von 2: Fahrtrichtung</h3><p>Jetzt geradeaus vorwärts anfahren …</p><progress max="1"></progress>
     <p class="hint">Schau auf die Straße. Die Messung endet von selbst mit einem Ton.</p></div>
-  <div data-step="done"><h3 class="ok">✓ Montage gespeichert</h3><p>Nach jedem Verrutschen oder Umsetzen des Handys neu nullen.</p></div>
+  <div data-step="done"><h3 class="ok">✓ Handy eingemessen</h3><p>Nach jedem Verrutschen oder Umsetzen des Handys neu einmessen.</p></div>
   <button id="closeCalibration">Abbrechen</button>
 </dialog>
 
