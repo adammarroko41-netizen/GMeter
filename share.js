@@ -7,6 +7,7 @@ export const MAX_BYTES = 10 * 1024 * 1024;
 export class ShareError extends Error {}
 
 const FOREIGN = 'Das ist keine GMeter-Fahrt.';
+const RAW = 'Das sind Rohdaten, keine geteilte Fahrt. Lass dir die Fahrt noch einmal über „Fahrt teilen“ schicken.';
 const DAMAGED = 'Die Datei ist beschädigt.';
 const NEWER = 'Die Datei kommt aus einer neueren Version. Öffne GMeter zweimal mit Internet und versuche es noch einmal.';
 const TOO_LONG = 'Die Fahrt ist zu lang zum Teilen.';
@@ -110,7 +111,7 @@ export function decodeRun(text) {
   if (tooBig(text)) throw new ShareError(TOO_LONG);
   let file;
   try { file = JSON.parse(text); } catch { throw new ShareError(FOREIGN); }
-  if (file?.format !== 'gmeter-run') throw new ShareError(FOREIGN);
+  if (file?.format !== 'gmeter-run') throw new ShareError(file?.meta && Array.isArray(file.samples) ? RAW : FOREIGN);
   if (file.version > 1) throw new ShareError(NEWER);
   need(file.version === 1);
 

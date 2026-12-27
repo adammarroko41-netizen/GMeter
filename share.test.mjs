@@ -1,7 +1,7 @@
 // Ausführen: node --test web/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze } from './core.js';
+import { analyze, exportSession } from './core.js';
 import { MAX_BYTES, ShareError, alignRuns, bestTimes, checkReplace, claudeText, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
   runDetails, trackKey } from './share.js';
 
@@ -284,3 +284,9 @@ test('Angaben für Details und Text', () => {
   assert.deepEqual(runDetails({ ...meta.run, car: null, fuelPercent: null, passengers: 0, load: 0, surface: 'dry' }, []), [['Fahrbahn', 'trocken']]);
 });
 test('Angebrochene Sekunde bekommt eine Zeile', () => assert.equal(rows(claudeText([{ ...loaded('Adam'), end: 9.4 }])).length, 10));
+
+test('Rohdaten bekommen einen eigenen Hinweis statt „keine GMeter-Fahrt“', () => {
+  const { meta, data } = sample();
+  assert.throws(() => decodeRun(exportSession(meta, data.samples, 'json')), { message: /Rohdaten.*„Fahrt teilen“/ });
+  assert.throws(() => decodeRun('{"meta":1}'), { message: 'Das ist keine GMeter-Fahrt.' });
+});

@@ -120,7 +120,7 @@ if (!profile) {
 let current = [0, 0, 0], filter, analyzer, capture = null;
 let recording = null; // { meta, clock, monitor, detector, buffer, speed, lastFlush, elapsed, last, sensorLast, interrupted, writes, error, release }
 let armed = null; // { detector, release, error }: wartet auf das Losfahren
-let auto = stored('auto', false), autoConfirmed = false, lastSensorTime = 0;
+let auto = stored('auto', true), autoConfirmed = false, lastSensorTime = 0;
 const isAuto = () => auto && mode === 'car';
 let interruptedAt = null, lastSampleAt = 0, rate = 0, rateWindow = { start: 0, count: 0 };
 
@@ -462,7 +462,7 @@ async function measureStandstill(own) {
     if (core.dot(core.normalize(rest), core.normalize(calibration.restForce)) < Math.cos(Math.PI / 18)) {
       disarm('');
       restForce = rest;
-      step('direction', 'Das Handy sitzt anders als beim letzten Nullen. Leg die Fahrtrichtung neu fest und tippe danach wieder auf „Bereit machen“.');
+      step('direction', 'Das Handy sitzt anders als beim letzten Einmessen. Leg die Fahrtrichtung neu fest und tippe danach wieder auf „Bereit machen“.');
       $('#calibration').showModal();
       return;
     }
@@ -524,7 +524,7 @@ $('#auto').onchange = e => {
 const rememberRun = () => store('lastRun', { car: $('#runCar').value, track: $('#runTrack').value.trim() });
 $('#runCar').onchange = $('#runTrack').onchange = rememberRun;
 
-// MARK: Montage nullen
+// MARK: Handy einmessen
 
 let restForce = null;
 function step(name, error = '') {
@@ -643,7 +643,7 @@ function drawCircle(canvas, v, peak) {
   x.beginPath(); x.arc(...at(v[1] * limit, v[0] * limit), 11, 0, 7); x.fill();
 }
 
-$('#rows').innerHTML = '<div class="row head"><span>in G</span><span></span><b>Jetzt</b><i>Peak</i></div>'
+$('#rows').innerHTML = '<div class="row head"><span>in G</span><span></span><b>Jetzt</b><i>Max.</i></div>'
   + [...DIRECTIONS, ['Vertikal', 'vertical', '--purple']].map(([name, key, c]) =>
     `<div class="row" data-key="${key}" style="--c:var(${c})"><span>${name}</span><div class="meter"><u></u><s></s></div><b></b><i></i></div>`).join('');
 const rows = $$('#rows [data-key]').map(row => ({ key: row.dataset.key, bar: row.querySelector('u'), mark: row.querySelector('s'), now: row.querySelector('b'), peak: row.querySelector('i') }));
@@ -733,7 +733,7 @@ function showResult(meta) {
   $('#resultBody').innerHTML = `<p class="dim">${[titleOf(meta), meta.run?.car?.model].filter(Boolean).map(esc).join(' · ')}${meta.run?.end != null ? '' : ` · ${timeOf(meta)}`} ${badge(meta)}</p>
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? 'Das Handy war zeitweise gekippt. Die Werte können falsch sein.' : 'Handy verrutscht oder abgenommen. Spätere Werte zählen nicht mit.'}</p>` : ''}
     <div class="figures">${meta.run?.end != null ? `<div><div class="big">${timeOf(meta)}</div><p class="dim">Fahrzeit</p></div>` : ''}
-    <div><div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt, gehalten</p></div></div>
+    <div><div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt über 0,5 s</p></div></div>
     <div class="card">${DIRECTIONS.map(([name, key, c]) => `<div class="line"><span class="name" style="--c:var(${c})">${name}</span><b>${gText(held[key])} G</b></div>`).join('')}</div>`;
   $('#editResult').hidden = meta.mode !== 'car';
   $('#result').hidden = false;
@@ -751,16 +751,16 @@ function showDetail() {
   $('#shareBox').hidden = meta.mode !== 'car' || !!meta.imported || meta.status === 'recording';
   $('#compareRun').hidden = meta.mode !== 'car' || meta.status === 'recording';
   $('#copyRun').hidden = $('#compareRun').hidden;
-  for (const b of $$('[data-export]')) b.hidden = !!meta.imported;
+  $('#rawBox').hidden = !!meta.imported;
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
     ${runInfo(meta, speed)}
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
       : `Handy ab etwa ${durationText(moved.time)} verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.`}</p>` : ''}
     ${meta.status === 'recovered' ? '<p class="dim">Nach einem Abbruch wiederhergestellt</p>' : ''}
-    <h3>Größte Werte</h3><table><tr><th></th><th>Spitze</th><th>Gehalten</th></tr>
+    <h3>Größte Werte</h3><table><tr><th></th><th>Spitze</th><th>Über 0,5 s</th></tr>
     ${[['Gesamt', 'combined', '--text'], ...DIRECTIONS, ['Vertikal max.', 'verticalMax', '--purple'], ['Vertikal min.', 'verticalMin', '--purple']].map(([name, key, c]) =>
       `<tr><td><span class="name" style="--c:var(${c})">${name}</span></td>${cell(peak[key], key.startsWith('vertical'))}${cell(held[key], key.startsWith('vertical'))}</tr>`).join('')}</table>
-    <p class="hint">Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Gehalten: höchstes Mittel über 0,5 s, aussagekräftiger für Kurven und Bremsen.${meta.mode === 'coaster' ? ' Vertikal enthält die Schwerkraft, im Stand 1 G.' : ''}</p>`;
+    <p class="hint">Gesamt: Gas oder Bremse und Kurve zusammen. Spitze: kurzer Höchstwert, auch durch Curbs und Vibration. Über 0,5 s: höchster Durchschnitt über eine halbe Sekunde, aussagekräftiger für Kurven und Bremsen.${meta.mode === 'coaster' ? ' Vertikal enthält die Schwerkraft, im Stand 1 G.' : ''}</p>`;
 }
 
 function runInfo(meta, speed = []) {
@@ -1101,7 +1101,8 @@ async function reloadCars() {
     <span>${esc([c.ps && `${c.ps} PS`, DRIVES[c.drive]].filter(Boolean).join(' · '))}</span></button>`).join('');
   $('#runCar').innerHTML = `<option value="">Kein Auto</option>${cars.map(c => `<option value="${esc(c.id)}">${esc(c.model)}</option>`).join('')}`;
   const last = stored('lastRun', {});
-  $('#runCar').value = cars.some(c => c.id === last.car) ? last.car : '';
+  // Ein einziges Auto ist ohne bewusste Wahl immer gemeint.
+  $('#runCar').value = cars.some(c => c.id === last.car) ? last.car : last.car === undefined && cars.length === 1 ? cars[0].id : '';
   $('#runTrack').value = last.track ?? '';
 }
 function openCar(car) {
@@ -1119,7 +1120,10 @@ $('#carForm').onsubmit = async e => {
   const f = $('#carForm').elements;
   const car = { id: editedCar?.id ?? crypto.randomUUID(), model: f.model.value.trim(), engine: f.engine.value.trim(), ps: numberOf(f.ps),
     drive: f.drive.value, tires: f.tires.value, fuel: f.fuel.value, tank: numberOf(f.tank), mass: numberOf(f.mass) };
-  try { await saveCar(car); } catch (error) { message(`Auto nicht gespeichert: ${error.message}`); }
+  try {
+    await saveCar(car);
+    if (!editedCar && !$('#runCar').value) store('lastRun', { ...stored('lastRun', {}), car: car.id });
+  } catch (error) { message(`Auto nicht gespeichert: ${error.message}`); }
   reloadCars();
 };
 $('#cars').onclick = e => { const id = e.target.closest('[data-car]')?.dataset.car; if (id) openCar(cars.find(c => c.id === id)); };
@@ -1153,6 +1157,8 @@ function openRun(meta) {
 }
 function showWeight() {
   const weight = track.runWeight({ ...runFromForm(), weight: null });
+  const { car, fuelPercent } = runFromForm();
+  $('#tankHint').hidden = !car || car.fuel === 'electric' || car.tank != null || fuelPercent === null;
   $('#runForm').elements.weight.placeholder = weight === null ? 'unbekannt' : `${weight} (berechnet)`;
 }
 $('#runForm').oninput = showWeight;
@@ -1160,7 +1166,14 @@ $('#runForm').onsubmit = async e => {
   if (e.submitter?.value !== 'ok') return;
   const meta = { ...editedMeta, run: runFromForm() };
   try { await saveMeta(meta); } catch (error) { return message(`Angaben nicht gespeichert: ${error.message}`); }
-  if (finished?.id === meta.id) { finished = meta; if (!$('#result').hidden) showResult(meta); }
+  if (finished?.id === meta.id) {
+    // Nachgetragenes gilt auch für die nächste Fahrt.
+    const last = stored('lastRun', {});
+    store('lastRun', { car: meta.run.car?.id ?? last.car, track: meta.run.track || last.track });
+    reloadCars();
+    finished = meta;
+    if (!$('#result').hidden) showResult(meta);
+  }
   if (detail?.meta.id === meta.id) { detail.meta = meta; showDetail(); }
   reloadSessions();
 };
@@ -1281,9 +1294,14 @@ for (const b of $$('.calibrate')) b.onclick = openCalibration;
 $('#mode').onchange = e => { mode = e.target.value; store('mode', mode); resetDisplay(); render(); };
 $('#awake').onchange = e => { keepAwake = e.target.checked; store('keepAwake', keepAwake); updateWakeLock(); };
 $('#reset').onclick = $('#driveReset').onclick = () => { analyzer = new core.SessionAnalyzer(); };
-const begin = () => (isAuto() ? arm() : startRecording());
-$('#start').onclick = () => { unlockAudio(); if (safetyConfirmed) begin(); else { $('#safety').returnValue = ''; $('#safety').showModal(); } };
-$('#safety').onclose = () => { if ($('#safety').returnValue === 'ok') { safetyConfirmed = true; begin(); } };
+function begin() {
+  if (!isAuto()) return startRecording();
+  const missing = [!$('#runCar').value && 'kein Auto', !$('#runTrack').value.trim() && 'keine Strecke'].filter(Boolean);
+  if (missing.length && !confirm(`Du hast ${missing.join(' und ')} eingetragen. Für Bestzeit und Vergleich fehlt das. Trotzdem starten?`)) return;
+  arm();
+}
+$('#start').onclick = () => { unlockAudio(); if (safetyConfirmed && (!isAuto() || autoConfirmed)) begin(); else { $('#safetyAuto').hidden = !isAuto(); $('#safety').returnValue = ''; $('#safety').showModal(); } };
+$('#safety').onclose = () => { if ($('#safety').returnValue === 'ok') { safetyConfirmed = true; autoConfirmed ||= isAuto(); begin(); } };
 $('#pause').onclick = togglePause;
 
 // Stopp erst nach 1 s Halten. Tastatur und Bedienungshilfen lösen einen Klick ohne Zeiger aus und stoppen direkt.
