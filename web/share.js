@@ -203,7 +203,7 @@ export function alignRuns(a, b) {
 // MARK: Für Claude kopieren
 
 export const DRIVES = { front: 'Frontantrieb', rear: 'Heckantrieb', all: 'Allrad' };
-export const TIRES = { summer: 'Sommerreifen', winter: 'Winterreifen' };
+const TIRES = { summer: 'Sommerreifen', winter: 'Winterreifen' };
 
 const number2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const g = x => number2.format(Math.round(x * 100) / 100 + 0);
@@ -222,22 +222,27 @@ function secondRows({ curve, speed, end }) {
     speed.length ? Math.round(mean(speed) * 3.6) : '-'].join(';'));
 }
 
+/** Vorhandene Angaben einer Fahrt als [Name, Wert], für die Detailseite und den Text. */
+export function runDetails(run, speed = []) {
+  const car = run?.car, weight = run && runWeight(run);
+  return [['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', car && DRIVES[car.drive]],
+    ['Reifen', car && TIRES[car.tires]], ['Gewicht', weight && `${weight} kg`], ['Tankstand', run?.fuelPercent != null && `${run.fuelPercent} %`],
+    ['Mitfahrer', run?.passengers], ['Zuladung', run?.load && `${run.load} kg`], ['Fahrbahn', run && (run.surface === 'wet' ? 'nass' : 'trocken')],
+    ['Höchsttempo', speed.length && `${Math.round(Math.max(...speed.map(s => s[1])) * 3.6)} km/h`]].filter(([, value]) => value);
+}
+
 function runText(loaded, heading) {
   const { meta, speed } = loaded;
-  const { run } = meta, car = run?.car, { held, mountMoved, duration } = meta.summary;
-  const weight = run && runWeight(run);
-  const details = [['Strecke', run?.track], ['Zeit', runTimeText(run?.end ?? duration)],
-    ['Auto', car && [car.model, car.engine].filter(Boolean).join(', ')], ['PS', car?.ps], ['Antrieb', DRIVES[car?.drive]],
-    ['Reifen', TIRES[car?.tires]], ['Gewicht', weight && `${weight} kg`], ['PS je Tonne', powerPerTonne(run)],
-    ['Tankstand', run?.fuelPercent != null && `${run.fuelPercent} %`], ['Mitfahrer', run?.passengers],
-    ['Zuladung', run?.load && `${run.load} kg`], ['Fahrbahn', run && (run.surface === 'wet' ? 'nass' : 'trocken')],
-    ['Höchsttempo', speed.length && `${Math.round(Math.max(...speed.map(s => s[1])) * 3.6)} km/h`]];
+  const { run } = meta, { held, mountMoved, duration } = meta.summary;
+  const power = powerPerTonne(run);
+  const details = [run?.track && ['Strecke', run.track], ['Zeit', runTimeText(run?.end ?? duration)], ...runDetails(run, speed),
+    power && ['PS je Tonne', power]].filter(Boolean);
   const values = [['Gas', 'accelerating'], ['Bremsen', 'braking'], ['Links', 'left'], ['Rechts', 'right'], ['Gesamt', 'combined']]
     .filter(([, key]) => held?.[key] != null).map(([label, key]) => `${label} ${g(held[key])} G`);
   return [heading,
     meta.origin === 'demo' && 'Demo-Fahrt: Die Werte sind erfunden.',
     mountMoved && 'Achtung: Das Handy war gekippt oder verrutscht, die Werte können falsch sein.',
-    ...details.filter(([, v]) => v != null && v !== false && v !== '' && v !== 0).map(([name, v]) => `${name}: ${oneLine(v)}`),
+    ...details.map(([name, v]) => `${name}: ${oneLine(v)}`),
     values.length && `Gehalten: ${values.join(', ')}`,
     'Sekunde;Längs;Quer;km/h',
     ...secondRows(loaded),

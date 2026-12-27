@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from './core.js';
 import { MAX_BYTES, ShareError, alignRuns, bestTimes, claudeText, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
-  trackKey } from './share.js';
+  runDetails, trackKey } from './share.js';
 
 const max = { id: '11111111-2222-3333-4444-555555555555', name: 'Max', photo: 'data:image/jpeg;base64,/9j/4AAQ' };
 const car = { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', model: 'Golf', engine: '2.0 TDI', ps: 150,
@@ -259,3 +259,12 @@ test('Alte Session ohne Angaben, ohne Tempo und mit Lücke', () => {
   assert.equal(rows(text)[0], '0;0,25;0,10;-');
   assert.equal(rows(text)[3], '3;-;-;-');
 });
+test('Angaben für Details und Text', () => {
+  const { meta, data } = sample();
+  assert.deepEqual(runDetails(meta.run, data.speed), [['Auto', 'Golf, 2.0 TDI'], ['PS', 150], ['Antrieb', 'Frontantrieb'],
+    ['Reifen', 'Sommerreifen'], ['Gewicht', '1482 kg'], ['Tankstand', '60 %'], ['Mitfahrer', 1], ['Zuladung', '20 kg'],
+    ['Fahrbahn', 'nass'], ['Höchsttempo', '72 km/h']]);
+  assert.deepEqual(runDetails(undefined, data.speed), [['Höchsttempo', '72 km/h']]);
+  assert.deepEqual(runDetails({ ...meta.run, car: null, fuelPercent: null, passengers: 0, load: 0, surface: 'dry' }, []), [['Fahrbahn', 'trocken']]);
+});
+test('Angebrochene Sekunde bekommt eine Zeile', () => assert.equal(rows(claudeText([{ ...loaded('Adam'), end: 9.4 }])).length, 10));

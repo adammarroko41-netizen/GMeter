@@ -112,4 +112,4 @@ dialog::backdrop { background: #0008; } dialog button { width: 100%; } #closeCal
 #place { font-size: 19px; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
 #compareValues p { margin: 6px 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; } #compareValues span { display: block; }
 #textDialog textarea { width: 100%; box-sizing: border-box; font: inherit; border: 0; border-radius: 8px; background: var(--fill); color: var(--text); padding: 8px; margin-bottom: 12px; }
-#detail .message, #compare .message { position: sticky; top: 0; z-index: 1; } /* Rückmeldung auch bei Knöpfen weiter unten sehen. */
+#detail .message, #compare .message { position: sticky; top: var(--top); z-index: 1; } /* Rückmeldung auch bei Knöpfen weiter unten sehen. */
