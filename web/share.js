@@ -105,7 +105,7 @@ export function decodeRun(text) {
   const data = { samples: samplesFrom(file.samples), speed: speedFrom(file.speed) };
   const meta = {
     formatVersion: 1, id: id(file.id), date: date(file.date), mode: 'car', origin: oneOf(file.origin, 'sensor', 'demo'),
-    sampleRate: number(file.sampleRate, 1, 1000), calibration, status: 'complete',
+    sampleRate: number(file.sampleRate, 0, 1000), calibration, status: 'complete',
     summary: analyze(data.samples, calibration, 'car'), run: runFrom(object(file.run), data.samples.at(-1).t),
     imported: true, driver: { id: id(driver.id), name: string(driver.name, 40), photo: photo(driver.photo) }, sharedAt: date(file.sharedAt),
   };

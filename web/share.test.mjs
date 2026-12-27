@@ -97,3 +97,7 @@ test('Achterbahn und zu lange Fahrten lassen sich nicht teilen', () => {
   const long = { ...data, samples: Array.from({ length: 500000 }, (_, i) => ({ ...data.samples[0], t: i / 60 })) };
   assert.throws(() => encodeRun(meta, long, max), /zu lang/);
 });
+test('Fahrt ohne gemessene Abtastrate lässt sich teilen', () => {
+  const { meta, data } = sample();
+  assert.equal(decodeRun(encodeRun({ ...meta, sampleRate: 0 }, data, max)).meta.sampleRate, 0);
+});
