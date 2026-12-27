@@ -89,14 +89,12 @@ const deleteSession = id => transaction('readwrite', async (m, c) => {
 });
 /** Ersetzt eine ältere importierte Fassung, nie eine eigene Fahrt. Prüfen und Schreiben in einer Transaktion. */
 const importRun = ({ meta, data }) => transaction('readwrite', async (m, c) => {
-  const old = await done(m.get(meta.id));
-  if (old && !old.imported) throw new sharing.ShareError('Das ist deine eigene Fahrt.');
-  if (old?.sharedAt > meta.sharedAt) throw new sharing.ShareError('Du hast schon eine neuere Fassung dieser Fahrt.');
+  const result = sharing.checkReplace(await done(m.get(meta.id)), meta);
   for (const key of await done(c.index('session').getAllKeys(meta.id))) c.delete(key);
   m.put(meta);
   c.add({ session: meta.id, data: Float64Array.from(data.samples.flatMap(s => [s.t, ...s.u, ...s.g])),
     ...(data.speed.length && { speed: Float64Array.from(data.speed.flat()) }) });
-  return old ? 'replaced' : 'new';
+  return result;
 });
 async function finalize(meta, status) {
   const finished = { ...meta, status, summary: core.analyze((await loadSession(meta)).samples, meta.calibration, meta.mode) };
@@ -114,7 +112,8 @@ let keepAwake = stored('keepAwake', true);
 let sessions = [], finished = null, safetyConfirmed = false;
 let profile = stored('profile', null); // { id, name, photo }
 if (!profile) {
-  profile = { id: crypto.randomUUID(), name: String(stored('driver', '')).trim().slice(0, 40), photo: null };
+  // Ohne HTTPS fehlt `randomUUID`. Die App muss trotzdem laden, um genau das zu melden.
+  profile = { id: crypto.randomUUID?.(), name: String(stored('driver', '')).trim().slice(0, 40), photo: null };
   try { store('profile', profile); } catch (error) { message(`Profil nicht gespeichert: ${error.message}`); }
 }
 
@@ -1173,7 +1172,7 @@ $('#editDetail').onclick = () => openRun(detail.meta);
 /** `own`: Eintrag des eigenen Profils, sonst ein Freund. */
 const displayName = driver => driver.name.trim() || (driver.own ? 'Du' : 'Unbekannt');
 /** Eine eigene Fahrt zeigt immer den heutigen Profilnamen, nicht den alten in `run.driver`. */
-const driverName = meta => displayName(meta.imported ? meta.driver : { ...profile, own: true });
+const driverName = meta => displayName(meta.imported && meta.driver.id !== profile.id ? meta.driver : { ...profile, own: true });
 /** Das Bild ist Schmuck neben dem Namen, deshalb ohne eigene Beschriftung. */
 const avatar = driver => (driver.photo ? `<img class="avatar" src="${esc(driver.photo)}" alt="">`
   : `<span class="avatar" aria-hidden="true">${esc([...displayName(driver)][0].toLocaleUpperCase('de'))}</span>`);
