@@ -151,6 +151,7 @@
   <div id="detailBody"></div>
   <button id="editDetail">Angaben bearbeiten</button>
   <button id="compareRun">Vergleichen</button>
+  <button id="copyRun">Für Claude kopieren</button>
   <div id="shareBox" class="buttons stacked" hidden>
     <button id="shareRun">Fahrt teilen</button>
     <p class="hint">Mit dabei: Name, Bild, Auto, Angaben zur Fahrt, Datum, Kräfte und Tempo. Nie deine Position.</p>
@@ -180,6 +181,7 @@
   <p id="compareLoading" class="dim">Wird geladen …</p>
   <div id="compareBody" hidden>
     <div id="compareTable"></div>
+    <button id="copyCompare">Für Claude kopieren</button>
     <input type="range" id="compareScrub" min="0" step="1">
     <p id="place"></p>
     <div id="compareValues"></div>
@@ -194,6 +196,13 @@
   <h2>Womit vergleichen?</h2>
   <div id="pickList"></div>
   <form method="dialog" class="buttons stacked"><button>Abbrechen</button></form>
+</dialog>
+
+<dialog id="textDialog">
+  <h2>Text für Claude</h2>
+  <p class="hint">Kopieren hat nicht geklappt. Markiere den Text, kopiere ihn und füge ihn in Claude ein.</p>
+  <textarea readonly rows="12" aria-label="Text für Claude"></textarea>
+  <form method="dialog" class="buttons stacked"><button>Schließen</button></form>
 </dialog>
 
 <dialog id="safety">

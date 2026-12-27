@@ -751,6 +751,7 @@ function showDetail() {
   $('#editDetail').hidden = meta.mode !== 'car' || !!meta.imported;
   $('#shareBox').hidden = meta.mode !== 'car' || !!meta.imported || meta.status === 'recording';
   $('#compareRun').hidden = meta.mode !== 'car' || meta.status === 'recording';
+  $('#copyRun').hidden = $('#compareRun').hidden;
   for (const b of $$('[data-export]')) b.hidden = !!meta.imported;
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
     ${runInfo(meta, speed)}
@@ -778,7 +779,7 @@ async function openDetail(meta) {
   detail = { meta };
   showDetail();
   $('#charts').hidden = true;
-  for (const b of $$('[data-export], #shareRun')) b.disabled = true;
+  for (const b of $$('[data-export], #shareRun, #copyRun')) b.disabled = true;
   $('#detail').hidden = false;
   $('#detail').scrollTop = 0;
   const own = detail;
@@ -788,7 +789,7 @@ async function openDetail(meta) {
     const curve = core.makeCurve(samples, meta.calibration, meta.mode);
     const ranges = [0, 1, 2].map(i => curve.reduce(([lo, hi], p) => [Math.min(lo, p.v[i]), Math.max(hi, p.v[i])], [-.5, .5]).map(x => x * 1.05));
     Object.assign(detail, { samples, speed, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
-    for (const b of $$('[data-export], #shareRun')) b.disabled = !samples.length;
+    for (const b of $$('[data-export], #shareRun, #copyRun')) b.disabled = !samples.length;
     $('[name=window][value=""]').checked = true;
     $('#charts').hidden = curve.length < 2;
     $('#scrub').max = detail.total;
@@ -899,6 +900,26 @@ async function sendFile(content, name, type) {
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+/** Ohne Warten vor `writeText`, sonst verweigert iOS die Zwischenablage. */
+function copyForClaude(runs) {
+  const text = sharing.claudeText(runs);
+  const select = () => {
+    message('');
+    const area = $('#textDialog textarea');
+    area.value = text;
+    $('#textDialog').showModal();
+    area.focus();
+    area.setSelectionRange(0, text.length);
+    area.scrollTop = 0;
+  };
+  if (!navigator.clipboard) return select();
+  navigator.clipboard.writeText(text).then(() => message('Kopiert. Füge den Text in Claude ein.'), select);
+}
+function copyRun() {
+  const { meta, curve, speed } = detail;
+  copyForClaude([{ name: driverName(meta), meta, curve, speed, end: meta.run?.end ?? curve.at(-1)?.t ?? 0 }]);
 }
 
 // MARK: Vergleichen
@@ -1075,8 +1096,7 @@ addEventListener('resize', drawComparison);
 
 // MARK: Autos
 
-const DRIVES = { front: 'Frontantrieb', rear: 'Heckantrieb', all: 'Allrad' };
-const TIRES = { summer: 'Sommerreifen', winter: 'Winterreifen' };
+const { DRIVES, TIRES } = sharing;
 const numberOf = input => (input.value === '' ? null : +input.value);
 let cars = [], editedCar = null;
 
@@ -1299,6 +1319,8 @@ $('#delete').onclick = async () => {
 };
 for (const b of $$('[data-export]')) b.onclick = () => share(b.dataset.export);
 $('#shareRun').onclick = shareRun;
+$('#copyRun').onclick = copyRun;
+$('#copyCompare').onclick = () => copyForClaude(comparison.runs.map((r, i) => ({ ...r, name: comparison.names[i].name })));
 for (const input of $$('[name=window]')) input.onchange = () => {
   detail.window = input.value ? +input.value : null;
   // Um den angetippten Zeitpunkt herum vergrößern.
