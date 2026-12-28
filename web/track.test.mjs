@@ -1,7 +1,7 @@
 // Ausführen: node --test web/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RunDetector, describe, gpsTime, positionSpeed, restNoise, runTimeText, runWeight } from './track.js';
+import { RunDetector, alignSpeed, describe, gpsTime, positionSpeed, restNoise, runTimeText, runWeight } from './track.js';
 
 /** Aufrecht montiertes Handy, Rückseite nach vorn. `parts`: [Dauer, längs, quer, Rauschen]. */
 function drive(parts, start = 0, hz = 60) {
@@ -201,4 +201,11 @@ test('Stopp von Hand ohne GPS nimmt höchstens 5 s weg', () => {
 test('Tempo aus Positionen nur bei genauem GPS', () => {
   const at = (timestamp, latitude, accuracy) => ({ timestamp, coords: { latitude, longitude: 11, speed: null, accuracy } });
   assert.equal(positionSpeed(at(0, 48, 40), at(1000, 48.000135, 8)), null); // GPS wird erst genauer, das Auto steht
+});
+
+test('GPS-Tempo wird um den Verzug vorgezogen und beginnt wieder bei 0', () => {
+  assert.deepEqual(alignSpeed([[0, 0], [1, 2], [2, 12], [3, 20]], 1.5), [[0, 7], [0.5, 12], [1.5, 20]]);
+  assert.deepEqual(alignSpeed([[2, 5]], 0.5), [[1.5, 5]]);
+  assert.deepEqual(alignSpeed([[0.2, 5]], 0.5), [[0, 5]]);
+  assert.deepEqual(alignSpeed([], 0.5), []);
 });

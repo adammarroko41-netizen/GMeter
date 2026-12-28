@@ -157,9 +157,19 @@
   <button id="compareRun">Vergleichen</button>
   <button id="copyRun">Für Claude kopieren</button>
   <div id="charts" hidden>
+    <div id="course" hidden>
+      <h3>Strecke in 3D</h3>
+      <canvas tabindex="0" role="img" aria-label="Berechnete Strecke, die Farbe zeigt das Tempo. Mit den Pfeiltasten drehen."></canvas>
+      <div class="legend"><p>Tempo in km/h</p><div id="legendBar"></div><div id="legendNumbers"></div><p id="legendAfter" hidden><i></i>Nach dem Ziel, zählt nicht</p></div>
+      <p class="hint">Zum Drehen seitlich wischen. Berechnet aus Kräften, Neigung und Tempo, keine genaue Karte. Höhe doppelt gezeichnet.</p>
+    </div>
     <h3>Zeitverlauf</h3>
     <p id="moment"></p>
     <input type="range" id="scrub" min="0" step="0.1" value="0" aria-label="Zeitpunkt der Fahrt">
+    <div id="finishBox" hidden>
+      <div class="buttons"><button id="setFinish">Ziel hier setzen</button><button id="clearFinish" hidden>Ziel entfernen</button></div>
+      <p class="hint" id="finishText"></p>
+    </div>
     <div class="segmented" role="radiogroup" aria-label="Ausschnitt">
       <label><input type="radio" name="window" value="" checked>Alles</label>
       <label><input type="radio" name="window" value="60">60 s</label>

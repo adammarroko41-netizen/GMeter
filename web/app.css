@@ -119,3 +119,7 @@ dialog::backdrop { background: #0008; } dialog button { width: 100%; } #closeCal
 #compareValues p { margin: 6px 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; } #compareValues span { display: block; }
 #textDialog textarea { width: 100%; box-sizing: border-box; font: inherit; border: 0; border-radius: 8px; background: var(--fill); color: var(--text); padding: 8px; margin-bottom: 12px; }
 #detail .message, #compare .message { position: sticky; top: 0; z-index: 1; } /* Rückmeldung auch bei Knöpfen weiter unten sehen. */
+#course canvas { width: 100%; height: 320px; display: block; background: var(--card); border-radius: 14px; touch-action: pan-y; cursor: grab; }
+.legend { margin-top: 10px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; } .legend p { margin: 0 0 4px; } #legendBar { height: 12px; border-radius: 6px; } #legendNumbers { display: flex; justify-content: space-between; margin-top: 2px; }
+#legendAfter { margin-top: 6px; } #legendAfter i { display: inline-block; width: 24px; height: 6px; border-radius: 3px; background: var(--dim); opacity: .5; margin-right: 8px; vertical-align: middle; }
+#finishBox { margin-bottom: 16px; }

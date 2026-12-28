@@ -59,13 +59,13 @@ In der Session oben rechts auf **Teilen**. Die CSV trennt mit Komma und nutzt de
 
 ## Web-App
 
-`web/` enthält GMeter als Web-App: gleiche Rechnung und Abläufe, aber ohne Sideloading, Apple-ID und 7-Tage-Limit.
+`web/` enthält GMeter als Web-App: gleiche Abläufe, aber ohne Sideloading, Apple-ID und 7-Tage-Limit.
 
 1. <https://adammarroko41-netizen.github.io/GMeter/> auf dem iPhone in Safari öffnen, **Teilen → Zum Home-Bildschirm**, und GMeter von dort starten.
 2. **Sensor einschalten** antippen und den Zugriff erlauben. Das ist nach jedem Öffnen nötig.
 3. **Handy einmessen**, sobald es fest in der Halterung sitzt. In der iPhone-App heißt das „Montage nullen“.
 
-Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Der Punkt im Kreis zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve links, Linkskurve rechts. In der iPhone-App ist es umgekehrt. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
+Unterschiede zur App: Der Browser gibt die Abtastrate vor, meist 60 Hz. Die Ausrichtung lässt sich nicht sperren, deshalb vorher im Kontrollzentrum die Ausrichtungssperre einschalten. Statt Vibration kommt ein Ton. Der Punkt im Kreis zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve links, Linkskurve rechts. In der iPhone-App ist es umgekehrt. Gefälle rechnet die Web-App heraus, die iPhone-App zeigt es als Gas oder Bremsen an. Wer die Web-App oder Websitedaten löscht, löscht auch die Aufnahmen.
 
 ### Automatische Fahrt
 
@@ -76,7 +76,17 @@ Nur auf abgesperrter Strecke. Im Modus **Auto** den Schalter **Automatisch start
 3. Nach 3 s Stillstand wird gespeichert, auch nach einem Dreher. Der Stillstand zählt nicht zur Fahrzeit.
 4. Unter **Angaben bearbeiten** Tankstand, Mitfahrer, Zuladung und Fahrbahn ergänzen. Unter **Auswertung ansehen** zeigt der Regler, was zu jedem Zeitpunkt wirkte.
 
-Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt von selbst, stoppen musst du von Hand. Gespeichert wird nur das Tempo, nie die Position.
+Die Fahrzeit ist auf wenige Zehntelsekunden genau. Ohne GPS startet die Fahrt von selbst, stoppen musst du von Hand. Gespeichert wird nur das Tempo, nie die Position. Weil das GPS etwa 0,9 s nachhinkt, zieht die Auswertung das Tempo um diese Zeit vor.
+
+### 3D-Strecke und fliegendes Ziel
+
+Die Auswertung einer automatischen Fahrt mit GPS-Tempo zeigt die Strecke in 3D, seitlich wischen dreht sie. Die Farbe zeigt das Tempo, darunter steht die Legende. Die Form ist aus Kräften, Neigung und Tempo berechnet und keine genaue Karte.
+
+1. Unter **Angaben bearbeiten** die Strecke eintragen, bei allen Fahrten gleich.
+2. Den Zeitregler an die Stelle schieben, an der die Zeit enden soll, am besten vor dem Ausrollen.
+3. **Ziel hier setzen** antippen. Alles danach wird grau und zählt nicht für Zeit, Höchstwerte und Vergleich. Gelöscht wird nichts.
+
+Das Ziel gilt für alle Fahrten auf dieser Strecke, auch für importierte, aber nur auf diesem Gerät. GMeter findet die Stelle auf einige Meter genau, das macht je nach Tempo etwa 0,1 bis 0,5 s aus. Fahrten, in denen es das Ziel nicht findet, zählen nicht für die Bestzeit.
 
 ### Fahrer, Teilen und Vergleichen
 

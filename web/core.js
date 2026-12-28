@@ -61,9 +61,9 @@ const project = (c, v) => {
   const up = normalize(c.restForce);
   return [dot(v, c.forward), dot(v, cross(c.forward, up)), dot(v, up)];
 };
-/** Auto und Sonstiges ziehen den Stand ab, Achterbahn zeigt die spürbare Kraft samt Schwerkraft. */
-export const axes = (c, s, mode) => project(c, mode === 'coaster' ? feltForce(s) : sub(feltForce(s), c.restForce));
 export const compensatedAxes = (c, s) => project(c, scale(s.u, -1));
+/** Auto und Sonstiges ohne Schwerkraft, sonst sähe Gefälle aus wie Bremsen. Achterbahn zeigt die spürbare Kraft samt Schwerkraft. */
+export const axes = (c, s, mode) => (mode === 'coaster' ? project(c, feltForce(s)) : compensatedAxes(c, s));
 
 /** Mittelt die spürbare Kraft im Stand und lehnt Bewegung ab. */
 export function measureRest(samples) {
