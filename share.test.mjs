@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, exportSession } from './core.js';
-import { MAX_BYTES, ShareError, alignRuns, bestTimes, checkReplace, claudeText, decodeRun, distanceTrace, encodeRun, listDrivers, powerPerTonne,
+import { MAX_BYTES, ShareError, alignRuns, bestTimes, checkReplace, claudeText, decodeRun, distanceTrace, encodeRun, endOf, listDrivers, powerPerTonne,
   runDetails, trackKey } from './share.js';
 
 const max = { id: '11111111-2222-3333-4444-555555555555', name: 'Max', photo: 'data:image/jpeg;base64,/9j/4AAQ' };
@@ -289,4 +289,13 @@ test('Rohdaten bekommen einen eigenen Hinweis statt „keine GMeter-Fahrt“', (
   const { meta, data } = sample();
   assert.throws(() => decodeRun(exportSession(meta, data.samples, 'json')), { message: /Rohdaten.*„Fahrt teilen“/ });
   assert.throws(() => decodeRun('{"meta":1}'), { message: 'Das ist keine GMeter-Fahrt.' });
+});
+
+test('Mit fliegendem Ziel zählt dessen Zeit, ohne gefundenes Ziel zählt die Fahrt nicht', () => {
+  const run = (end, finish) => ({ mode: 'car', origin: 'sensor', status: 'complete', run: { track: 'Hof', end, surface: 'dry', ...(finish !== undefined && { finish }) } });
+  assert.equal(endOf(run(90).run), 90);
+  assert.equal(endOf(run(90, 70).run), 70);
+  assert.equal(endOf(run(90, null).run), 90);
+  assert.equal(endOf(undefined), null);
+  assert.equal(bestTimes([run(90, 72), run(92, 70), run(60, null)])[0].seconds, 70);
 });

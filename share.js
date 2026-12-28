@@ -138,14 +138,18 @@ export function checkReplace(old, next) {
 
 export const trackKey = (name = '') => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de');
 
+/** Fahrzeit: bis zum fliegenden Ziel, sonst bis zum Stillstand. `finish` ist `null`, wenn die Strecke ein Ziel hat, das in dieser Fahrt fehlt. */
+export const endOf = run => run?.finish ?? run?.end ?? null;
+
 const counted = m => m.mode === 'car' && m.origin !== 'demo' && m.status !== 'recording';
 
 export function bestTimes(metas) {
   const best = new Map();
   for (const { run } of metas.filter(counted)) {
     const key = trackKey(run?.track);
-    if (!key || run.end == null || run.counts === false || best.get(key)?.seconds <= run.end) continue;
-    best.set(key, { track: run.track.trim().replace(/\s+/g, ' '), seconds: run.end, wet: run.surface === 'wet' });
+    const seconds = endOf(run);
+    if (!key || seconds === null || run.finish === null || run.counts === false || best.get(key)?.seconds <= seconds) continue;
+    best.set(key, { track: run.track.trim().replace(/\s+/g, ' '), seconds, wet: run.surface === 'wet' });
   }
   return [...best.keys()].sort((a, b) => a.localeCompare(b, 'de')).map(key => best.get(key));
 }
@@ -245,7 +249,7 @@ function runText(loaded, heading) {
   const { meta, speed } = loaded;
   const { run } = meta, { held, mountMoved, duration } = meta.summary;
   const power = powerPerTonne(run);
-  const details = [run?.track && ['Strecke', run.track], ['Zeit', runTimeText(run?.end ?? duration)], ...runDetails(run, speed),
+  const details = [run?.track && ['Strecke', run.track], ['Zeit', runTimeText(endOf(run) ?? duration)], ...runDetails(run, speed),
     power && ['PS je Tonne', power]].filter(Boolean);
   const values = [['Gas', 'accelerating'], ['Bremsen', 'braking'], ['Links', 'left'], ['Rechts', 'right'], ['Gesamt', 'combined']]
     .filter(([, key]) => held?.[key] != null).map(([label, key]) => `${label} ${g(held[key])} G`);

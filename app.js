@@ -1,6 +1,7 @@
 import * as core from './core.js';
 import * as track from './track.js';
 import * as sharing from './share.js';
+import { buildCourse, describeFinish, distanceAt, findFinish } from './course.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const MODES = { car: 'Auto', coaster: 'Achterbahn', other: 'Sonstiges' };
@@ -96,10 +97,31 @@ const importRun = ({ meta, data }) => transaction('readwrite', async (m, c) => {
     ...(data.speed.length && { speed: Float64Array.from(data.speed.flat()) }) });
   return result;
 });
-async function finalize(meta, status) {
-  const finished = { ...meta, status, summary: core.analyze((await loadSession(meta)).samples, meta.calibration, meta.mode) };
-  await saveMeta(finished);
-  return finished;
+const finalize = (meta, status) => evaluate({ ...meta, status });
+
+// MARK: Auswertung und fliegendes Ziel
+
+const CALC = 2; // Erhöhen, wenn sich die Rechnung ändert: Gespeicherte Fahrten werden dann beim Öffnen neu ausgewertet.
+const trackOf = meta => sharing.trackKey(meta.run?.track);
+let finishes = stored('finishes', {}); // Ziel je Strecke aus `describeFinish`, erfundene Fahrten getrennt
+const finishKey = meta => (meta.origin === 'demo' ? 'demo:' : '') + trackOf(meta);
+const finishOf = meta => (meta.run?.end != null && trackOf(meta) ? finishes[finishKey(meta)] : undefined);
+/** Tempo zu dem Zeitpunkt, an dem es galt. Das Tempo der Demo kommt ohne Verzug. */
+const realSpeed = (meta, speed) => (meta.origin === 'demo' ? speed : track.alignSpeed(speed));
+
+/** Rechnet Ziel und Zusammenfassung neu und speichert beides. */
+async function evaluate(meta) {
+  const { samples, speed } = await loadSession(meta), finish = finishOf(meta);
+  const next = { ...meta, calc: CALC };
+  if (meta.run) {
+    next.run = { ...meta.run };
+    delete next.run.finish;
+    if (finish) next.run.finish = findFinish(buildCourse(samples, meta.calibration, realSpeed(meta, speed)), finish);
+  }
+  const end = next.run?.finish ?? Infinity;
+  next.summary = core.analyze(samples.filter(s => s.t <= end), meta.calibration, meta.mode);
+  await saveMeta(next);
+  return next;
 }
 
 // MARK: Zustand
@@ -710,7 +732,7 @@ function render() {
 
 const badge = meta => meta.origin === 'demo' ? '<span class="demo">DEMO</span>' : '';
 const titleOf = meta => meta.run?.track || MODES[meta.mode];
-const timeOf = meta => (meta.run?.end != null ? track.runTimeText(meta.run.end) : durationText(meta.summary.duration));
+const timeOf = meta => (meta.run?.end != null ? track.runTimeText(sharing.endOf(meta.run)) : durationText(meta.summary.duration));
 async function reloadSessions() {
   try {
     sessions = (await transaction('readonly', m => done(m.getAll()))).sort((a, b) => b.date.localeCompare(a.date));
@@ -722,6 +744,7 @@ async function reloadSessions() {
     <div class="top"><b>${esc(titleOf(s))}</b>${badge(s)}<span>${timeOf(s)}</span></div><small>${[s.imported && esc(driverName(s)), dateText(s.date), esc(s.run?.car?.model)].filter(Boolean).join(' · ')}</small>
     <div class="peaks">${DIRECTIONS.map(([name, key, c, arrow]) => `<span aria-label="${name}"><span style="color:var(${c})">${arrow}</span> ${gText(s.summary.peak[key])}</span>`).join('')}</div>
     ${s.status === 'recovered' ? '<small>Wiederhergestellt</small>' : s.status === 'recording' ? '<small>Nicht abgeschlossen</small>' : ''}
+    ${s.run?.finish === null ? '<small>⚠︎ Ziel nicht gefunden, zählt nicht für die Bestzeit</small>' : ''}
     ${s.summary.mountMoved ? '<small>⚠︎ Handy bewegt</small>' : ''}</button></li>`).join('')
     || '<li class="empty"><h2>Noch keine Sessions</h2><p>Starte im Tab „Live“ eine Aufnahme.</p></li>';
   renderDrivers();
@@ -731,7 +754,7 @@ function showResult(meta) {
   const held = meta.summary.held, moved = meta.summary.mountMoved;
   $('#resultBody').innerHTML = `<p class="dim">${[titleOf(meta), meta.run?.car?.model].filter(Boolean).map(esc).join(' · ')}${meta.run?.end != null ? '' : ` · ${timeOf(meta)}`} ${badge(meta)}</p>
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? 'Das Handy war zeitweise gekippt. Die Werte können falsch sein.' : 'Handy verrutscht oder abgenommen. Spätere Werte zählen nicht mit.'}</p>` : ''}
-    <div class="figures">${meta.run?.end != null ? `<div><div class="big">${timeOf(meta)}</div><p class="dim">Fahrzeit</p></div>` : ''}
+    <div class="figures">${meta.run?.end != null ? `<div><div class="big">${timeOf(meta)}</div><p class="dim">${meta.run.finish ? 'Zeit bis zum Ziel' : 'Fahrzeit'}</p></div>` : ''}
     <div><div class="big">${gText(held.combined ?? 0)}</div><p class="dim">G gesamt über 0,5 s</p></div></div>
     <div class="card">${DIRECTIONS.map(([name, key, c]) => `<div class="line"><span class="name" style="--c:var(${c})">${name}</span><b>${gText(held[key])} G</b></div>`).join('')}</div>`;
   $('#editResult').hidden = meta.mode !== 'car';
@@ -752,7 +775,9 @@ function showDetail() {
   $('#copyRun').hidden = $('#compareRun').hidden;
   $('#rawBox').hidden = !!meta.imported;
   $('#detailBody').innerHTML = `<p>${dateText(meta.date)} · ${meta.run?.end != null ? timeOf(meta) : durationText(duration)} ${badge(meta)}</p>
-    ${runInfo(meta, speed)}
+    ${meta.run?.finish ? `<p class="dim">Zeit bis zum Ziel. Gemessen bis ${track.runTimeText(meta.run.end)}.</p>` : ''}
+    ${meta.run?.finish === null ? '<p class="warning">⚠︎ Das Ziel dieser Strecke wurde in dieser Fahrt nicht gefunden. Sie zählt nicht für die Bestzeit.</p>' : ''}
+    ${runInfo(meta, speed?.filter(([t]) => t <= (sharing.endOf(meta.run) ?? Infinity)))}
     ${moved ? `<p class="warning">⚠︎ ${moved.returned ? `Das Handy war ab etwa ${durationText(moved.time)} stark gekippt. Hat es sich in der Halterung bewegt, stimmen die Werte dort nicht.`
       : `Handy ab etwa ${durationText(moved.time)} verrutscht oder abgenommen. Spätere Werte zählen nicht für die größten Werte.`}</p>` : ''}
     ${meta.status === 'recovered' ? '<p class="dim">Nach einem Abbruch wiederhergestellt</p>' : ''}
@@ -778,16 +803,18 @@ async function openDetail(meta) {
   $('#detail').scrollTop = 0;
   const own = detail;
   try {
-    const { samples, speed } = await loadSession(meta);
+    const { samples, speed: rawSpeed } = await loadSession(meta);
     if (detail !== own) return;
+    const speed = realSpeed(meta, rawSpeed);
     const curve = core.makeCurve(samples, meta.calibration, meta.mode);
     const ranges = [0, 1, 2].map(i => curve.reduce(([lo, hi], p) => [Math.min(lo, p.v[i]), Math.max(hi, p.v[i])], [-.5, .5]).map(x => x * 1.05));
-    Object.assign(detail, { samples, speed, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
+    Object.assign(detail, { samples, rawSpeed, speed, course: meta.mode === 'car' ? buildCourse(samples, meta.calibration, speed) : null, curve, ranges, total: Math.max(curve.at(-1)?.t ?? 0, .1), window: null, position: 0, selected: null });
     for (const b of $$('[data-export], #shareRun, #copyRun')) b.disabled = !samples.length;
     $('[name=window][value=""]').checked = true;
     $('#charts').hidden = curve.length < 2;
     $('#scrub').max = detail.total;
     if (speed.length) showDetail();
+    showCourse();
     drawCharts();
   } catch (error) { message(`Messwerte nicht lesbar: ${error.message}`); }
 }
@@ -817,7 +844,8 @@ function drawCharts() {
   $('#moment').textContent = text;
   $('#scrub').value = shown.t;
   $('#scrub').setAttribute('aria-valuetext', text);
-  for (const canvas of $$('#charts canvas')) {
+  drawCourse(shown.t);
+  for (const canvas of $$('#charts .chart canvas')) {
     const i = +canvas.dataset.axis, [lo, hi] = detail.ranges[i], [x, w, h] = prepare(canvas);
     const px = t => LEFT + (t - from) / span * (w - LEFT), py = g => (hi - g) / (hi - lo) * (h - 18);
     const dim = color('--dim', canvas), line = color(canvas.dataset.color, canvas);
@@ -857,6 +885,15 @@ function drawCharts() {
       }
     }
     x.stroke();
+    const { finish } = detail.meta.run ?? {};
+    if (finish && finish < from + span) {
+      // Was nach dem Ziel kommt, zählt nicht.
+      x.globalAlpha = .75;
+      x.fillStyle = getComputedStyle($('#detail')).backgroundColor;
+      x.fillRect(px(finish), 0, w, h);
+      x.globalAlpha = 1;
+      x.fillStyle = dim; x.fillRect(px(finish), 0, 2, h);
+    }
     if (marked) {
       x.fillStyle = dim; x.fillRect(px(marked.t), 0, 1, h);
       x.fillStyle = line; x.beginPath(); x.arc(px(marked.t), py(marked.v[i]), 4, 0, 7); x.fill();
@@ -866,6 +903,132 @@ function drawCharts() {
       ? `${gText(marked.v[i], true)} G bei ${Math.floor(marked.t / 60)}:${(Math.floor(marked.t % 60 * 10) / 10).toFixed(1).padStart(4, '0').replace('.', ',')}` : '';
   }
 }
+
+// MARK: Strecke in 3D
+
+const HIGHER = 2, TILT = .55, STRIDE = 8; // Höhe doppelt, Blick schräg von oben, ein Teilstück je 8 m
+let view = null; // { yaw, center, radius, low, top }
+const speedColor = (v, top) => `hsl(${Math.round(120 * Math.min(1, v * 3.6 / top))} 85% 45%)`;
+
+function refreshDetail(meta) {
+  if (detail?.meta.id !== meta.id) return;
+  detail.meta = meta;
+  showDetail();
+  if (!detail.curve) return;
+  showCourse();
+  drawCharts();
+}
+
+function showCourse() {
+  const { meta, course } = detail;
+  $('#course').hidden = $('#finishBox').hidden = !course;
+  if (!course) return;
+  if (view?.id !== meta.id) {
+    const range = key => { const all = course.map(p => p[key]); return [Math.min(...all), Math.max(...all)]; };
+    const [x, y, z] = ['x', 'y', 'z'].map(range), center = [(x[0] + x[1]) / 2, (y[0] + y[1]) / 2], end = course.at(-1);
+    // Die Fahrt läuft zuerst von links unten nach rechts oben.
+    view = { id: meta.id, center, low: z[0], rise: z[1] - z[0], yaw: Math.atan2(end.x, end.y) - .6,
+      radius: Math.max(...course.map(p => Math.hypot(p.x - center[0], p.y - center[1]))), top: Math.max(40, Math.ceil(Math.max(...course.map(p => p.v)) * 3.6 / 40) * 40) };
+  }
+  $('#legendBar').style.background = `linear-gradient(to right, ${[0, 1, 2, 3, 4].map(i => speedColor(i * view.top / 14.4, view.top)).join()})`;
+  $('#legendNumbers').innerHTML = [0, 1, 2, 3, 4].map(i => `<span>${i * view.top / 4}</span>`).join('');
+  const { finish } = meta.run, any = !!finishOf(meta);
+  $('#legendAfter').hidden = !finish;
+  $('#clearFinish').hidden = !any;
+  $('#setFinish').hidden = meta.run.end == null;
+  $('#finishText').textContent = finish ? `Ziel bei ${track.runTimeText(finish)}. Es gilt für alle Fahrten auf „${meta.run.track}“ auf diesem Gerät.`
+    : any ? 'Das Ziel dieser Strecke wurde hier nicht gefunden. Du kannst es neu setzen.'
+      : 'Schieb den Regler an die Stelle, an der die Zeit enden soll, am besten vor dem Ausrollen. Alles danach zählt dann nicht mehr.';
+}
+
+function drawCourse(t) {
+  const { course, meta } = detail;
+  if (!course) return;
+  const canvas = $('#course canvas'), [x, w, h] = prepare(canvas), { yaw, center, radius, low, rise, top } = view;
+  const depth = Math.sin(TILT), up = Math.cos(TILT) * HIGHER;
+  const zoom = Math.min((w / 2 - 28) / radius, (h - 56) / (2 * radius * depth + rise * up));
+  const middle = h / 2 + rise * up * zoom / 2;
+  /** Bildpunkt auf der Strecke und senkrecht darunter am Boden. */
+  const project = p => {
+    const a = p.x - center[0], b = p.y - center[1];
+    const px = w / 2 + (a * Math.cos(yaw) - b * Math.sin(yaw)) * zoom, ground = middle - (a * Math.sin(yaw) + b * Math.cos(yaw)) * depth * zoom;
+    return [px, ground - (p.z - low) * up * zoom, ground];
+  };
+  const text = color('--text', canvas), dim = color('--dim', canvas);
+  const end = meta.run.finish ?? Infinity;
+  const points = course.filter((_, i) => i % STRIDE === 0 || i === course.length - 1).map(p => ({ p, at: project(p) }));
+  x.fillStyle = dim;
+  x.globalAlpha = .22;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1].at, b = points[i].at;
+    x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.lineTo(b[0], b[2]); x.lineTo(a[0], a[2]); x.fill();
+  }
+  x.lineCap = 'round';
+  x.lineWidth = 6;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1].at, b = points[i].at, after = points[i].p.t > end;
+    x.globalAlpha = after ? .5 : 1;
+    x.strokeStyle = after ? dim : speedColor(points[i].p.v, top);
+    x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke();
+  }
+  x.globalAlpha = 1;
+  x.font = '600 13px system-ui';
+  x.textBaseline = 'middle';
+  const mark = (p, label, size) => {
+    const [px, py] = project(p), right = px < w - 60;
+    x.fillStyle = text;
+    x.beginPath(); x.arc(px, py, size, 0, 7); x.fill();
+    x.textAlign = right ? 'left' : 'right';
+    x.fillText(label, px + (right ? 12 : -12), py - 10);
+  };
+  const place = time => course[Math.round(distanceAt(course, time))];
+  mark(course[0], 'Start', 5);
+  if (meta.run.finish) mark(place(meta.run.finish), 'Ziel', 6);
+  const [px, py] = project(place(t));
+  x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 3;
+  x.beginPath(); x.arc(px, py, 8, 0, 7); x.stroke(); x.fill();
+}
+
+/** Setzt oder entfernt das Ziel und wertet alle Fahrten dieser Strecke neu aus. */
+async function changeFinish(place) {
+  const { meta } = detail, key = finishKey(meta), before = finishes;
+  for (const id of ['#setFinish', '#clearFinish']) $(id).disabled = true;
+  try {
+    const next = { ...finishes, [key]: place };
+    if (!place) delete next[key];
+    store('finishes', next);
+    finishes = next;
+    let found = 0, missing = 0;
+    for (const m of sessions.filter(s => s.mode === 'car' && s.status !== 'recording' && s.run?.end != null && finishKey(s) === key)) {
+      const done = await evaluate(m);
+      if (done.run.finish) found += 1; else missing += 1;
+      if (finished?.id === done.id) { finished = done; if (!$('#result').hidden) showResult(done); }
+      refreshDetail(done);
+    }
+    message(!place ? 'Ziel entfernt. Die Zeiten gelten wieder bis zum Stillstand.'
+      : `Ziel gesetzt, gefunden in ${found} ${found === 1 ? 'Fahrt' : 'Fahrten'}.${missing ? ` In ${missing} nicht, ${missing === 1 ? 'sie zählt' : 'sie zählen'} nicht für die Bestzeit.` : ''}`);
+  } catch (error) {
+    if (finishes === before) message(`Ziel nicht gespeichert: ${error.message}`);
+    else message(`Ziel gespeichert, aber nicht alle Fahrten neu ausgewertet: ${error.message}`);
+  }
+  for (const id of ['#setFinish', '#clearFinish']) $(id).disabled = false;
+  await reloadSessions();
+}
+$('#setFinish').onclick = () => {
+  const { meta, course, selected } = detail;
+  if (!trackOf(meta)) return message(meta.imported ? 'Diese Fahrt hat keinen Streckennamen. Der Fahrer muss ihn eintragen und sie neu teilen.' : 'Trag zuerst unter „Angaben bearbeiten“ die Strecke ein. Das Ziel gilt für alle Fahrten dort.');
+  if (selected === null || distanceAt(course, selected) < 50) return message('Schieb den Regler zuerst an die Stelle, an der die Zeit enden soll.');
+  changeFinish(describeFinish(course, selected));
+};
+$('#clearFinish').onclick = () => changeFinish(null);
+
+const courseCanvas = $('#course canvas');
+const turnCourse = by => { view.yaw += by; drawCharts(); };
+let turning = null;
+courseCanvas.onpointerdown = e => { turning = e.clientX; courseCanvas.setPointerCapture(e.pointerId); };
+courseCanvas.onpointermove = e => { if (turning === null) return; turnCourse((turning - e.clientX) * .01); turning = e.clientX; };
+courseCanvas.onpointerup = courseCanvas.onpointercancel = () => { turning = null; };
+courseCanvas.onkeydown = e => { const by = { ArrowLeft: .15, ArrowRight: -.15 }[e.key]; if (by) { e.preventDefault(); turnCourse(by); } };
 
 /** Tag und Uhrzeit für Dateinamen, in Ortszeit. */
 function stampOf(iso) {
@@ -879,11 +1042,11 @@ function share(kind) {
 }
 /** Ohne Warten vor `navigator.share`, sonst öffnet iOS das Teilen-Menü nicht. */
 function shareRun() {
-  const { meta, samples, speed } = detail;
+  const { meta, samples, rawSpeed } = detail;
   let text;
-  try { text = sharing.encodeRun(meta, { samples, speed }, profile); } catch (error) { return message(error.message); }
+  try { text = sharing.encodeRun(meta, { samples, speed: rawSpeed }, profile); } catch (error) { return message(error.message); }
   const part = value => String(value ?? '').normalize('NFC').replace(/[^\p{L}\p{Nd}]+/gu, '-').replace(/^-|-$/g, '');
-  const name = ['GMeter', part(profile.name), part(meta.run?.track), stampOf(meta.date)[0], meta.origin === 'demo' && 'DEMO'].filter(Boolean).join('_');
+  const name = ['GMeter', part(profile.name), part(meta.run?.track), ...stampOf(meta.date), meta.origin === 'demo' && 'DEMO'].filter(Boolean).join('_');
   return sendFile(text, `${name}.json`, 'application/json');
 }
 async function sendFile(content, name, type) {
@@ -912,8 +1075,7 @@ function copyForClaude(runs) {
   navigator.clipboard.writeText(text).then(() => message('Kopiert. Füge den Text in Claude ein.'), select);
 }
 function copyRun() {
-  const { meta, curve, speed } = detail;
-  copyForClaude([{ name: driverName(meta), meta, curve, speed, end: meta.run?.end ?? curve.at(-1)?.t ?? 0 }]);
+  copyForClaude([{ name: driverName(detail.meta), ...untilEnd(detail) }]);
 }
 
 // MARK: Vergleichen
@@ -921,7 +1083,6 @@ function copyRun() {
 const SAMPLES = 600, SPEED_HOLD = 5;
 let comparison = null; // { runs: [{ meta, curve, speed, end }, …], aligned, names, points, position }
 
-const trackOf = meta => sharing.trackKey(meta.run?.track);
 function pickRun() {
   const { meta } = detail, same = m => trackOf(m) === trackOf(meta);
   // `sessions` ist schon nach Datum sortiert, das bleibt innerhalb der Gruppen erhalten.
@@ -932,10 +1093,14 @@ function pickRun() {
   $('#pickDialog').showModal();
 }
 
+/** Nur der Teil, der zählt: bis zum Ziel, sonst bis zum Stillstand. */
+function untilEnd({ meta, curve, speed }) {
+  const end = sharing.endOf(meta.run) ?? curve.at(-1)?.t ?? 0;
+  return { meta, end, curve: curve.filter(p => p.t <= end), speed: speed.filter(([t]) => t <= end) };
+}
 async function loadRun(meta) {
   const { samples, speed } = await loadSession(meta);
-  const curve = core.makeCurve(samples, meta.calibration, meta.mode);
-  return { meta, curve, speed, end: meta.run?.end ?? curve.at(-1)?.t ?? 0 };
+  return untilEnd({ meta, curve: core.makeCurve(samples, meta.calibration, meta.mode), speed: realSpeed(meta, speed) });
 }
 
 /** Kräfte und Tempo einer Fahrt zur Zeit `t`, wo nichts gemessen wurde `null`. */
@@ -980,6 +1145,7 @@ const stroke = i => `<i class="stroke${i ? ' second' : ''}" aria-hidden="true"><
 function showComparison() {
   const { runs, aligned, names } = comparison, metas = runs.map(r => r.meta);
   const hints = [];
+  if (metas.some(m => m.run?.finish) && metas.some(m => !m.run?.finish)) hints.push('Nur eine der Fahrten endet am fliegenden Ziel. Die Zeiten sind nicht vergleichbar.');
   if (trackOf(metas[0]) !== trackOf(metas[1])) hints.push(`Verschiedene Strecken: ${metas.map(m => m.run?.track || 'ohne Streckennamen').join(' und ')}.`);
   if (metas.every(m => m.run) && metas[0].run.surface !== metas[1].run.surface) hints.push('Verschiedene Fahrbahn: einmal trocken, einmal nass.');
   metas.forEach((m, i) => {
@@ -987,7 +1153,7 @@ function showComparison() {
   });
   const row = (label, value) => `<tr><th scope="row">${label}</th>${runs.map(r => `<td>${esc(value(r) ?? '–')}</td>`).join('')}</tr>`;
   // Aus den angezeigten Zehnteln, sonst passt der Unterschied nicht zu den Zeiten darüber.
-  const [a, b] = metas.map(m => (m.run?.end == null ? null : Math.round(m.run.end * 10)));
+  const [a, b] = metas.map(m => (m.run?.end == null ? null : Math.round(sharing.endOf(m.run) * 10)));
   const gap = a === null || b === null ? null : a - b;
   const difference = !gap ? `<td colspan="2">${gap === 0 ? 'gleich schnell' : '–'}</td>`
     : [gap < 0, gap > 0].map(faster => `<td>${faster ? `${oneDigit.format(Math.abs(gap) / 10)} s schneller` : ''}</td>`).join('');
@@ -1163,8 +1329,9 @@ function showWeight() {
 $('#runForm').oninput = showWeight;
 $('#runForm').onsubmit = async e => {
   if (e.submitter?.value !== 'ok') return;
-  const meta = { ...editedMeta, run: runFromForm() };
-  try { await saveMeta(meta); } catch (error) { return message(`Angaben nicht gespeichert: ${error.message}`); }
+  let meta = { ...editedMeta, run: runFromForm() };
+  try { meta = await evaluate(meta); } // Ein anderer Streckenname kann ein anderes Ziel bedeuten.
+  catch (error) { return message(`Angaben nicht gespeichert: ${error.message}`); }
   if (finished?.id === meta.id) {
     // Nachgetragenes gilt auch für die nächste Fahrt.
     const last = stored('lastRun', {});
@@ -1173,7 +1340,7 @@ $('#runForm').onsubmit = async e => {
     finished = meta;
     if (!$('#result').hidden) showResult(meta);
   }
-  if (detail?.meta.id === meta.id) { detail.meta = meta; showDetail(); }
+  refreshDetail(meta);
   reloadSessions();
 };
 $('#editResult').onclick = () => openRun(finished);
@@ -1271,7 +1438,9 @@ $('#runFile').onchange = async e => {
   for (const file of files) {
     try {
       if (file.size > sharing.MAX_BYTES) throw new sharing.ShareError('Die Datei ist größer als 10 MB.');
-      count[await importRun(sharing.decodeRun(await file.text()))] += 1;
+      const imported = sharing.decodeRun(await file.text());
+      count[await importRun(imported)] += 1;
+      await evaluate(imported.meta);
     } catch (error) {
       failed.push(`${file.name}: ${error instanceof sharing.ShareError ? '' : 'Import fehlgeschlagen: '}${error.message}`);
     }
@@ -1347,7 +1516,7 @@ $('#scrub').oninput = e => {
   drawCharts();
 };
 $('#position').oninput = e => { detail.position = +e.target.value; drawCharts(); };
-for (const canvas of $$('#charts canvas')) canvas.onclick = e => {
+for (const canvas of $$('#charts .chart canvas')) canvas.onclick = e => {
   detail.selected = detail.position + (e.offsetX - LEFT) / (canvas.clientWidth - LEFT) * visible();
   drawCharts();
 };
@@ -1369,6 +1538,11 @@ requestAnimationFrame(frame);
     await (navigator.locks ? navigator.locks.request('gmeter', { ifAvailable: true }, recover) : recover(true));
   } catch (error) { message(`Unterbrochene Aufnahme nicht abgeschlossen: ${error.message} Lösche GMeter nicht.`); }
   await reloadSessions();
+  try {
+    const old = sessions.filter(m => m.status !== 'recording' && m.calc !== CALC);
+    for (const meta of old) await evaluate(meta);
+    if (old.length) await reloadSessions();
+  } catch (error) { message(`Ältere Fahrten nicht neu ausgewertet: ${error.message}`); }
   await reloadCars();
   state = 'idle';
   render();

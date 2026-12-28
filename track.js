@@ -149,6 +149,17 @@ export function gpsTime(timestamp, timeOrigin, lastSampleTime) {
   return Math.abs(t - lastSampleTime) <= 3 ? t : lastSampleTime;
 }
 
+// Gemessen an drei Fahrten mit einem iPhone. ponytail: feste Zahl, je Gerät schätzen, falls andere iPhones abweichen.
+export const GPS_LAG = 0.9;
+/** Das GPS-Tempo kommt verspätet an. Für die Auswertung zu dem Zeitpunkt, an dem es wirklich galt; gespeichert bleibt es roh. */
+export function alignSpeed(speed, lag = GPS_LAG) {
+  const shifted = speed.map(([t, v]) => [t - lag, v]), first = shifted.findIndex(([t]) => t >= 0);
+  if (first === 0 || !shifted.length) return shifted;
+  if (first < 0) return [[0, shifted.at(-1)[1]]];
+  const [[t0, v0], [t1, v1]] = [shifted[first - 1], shifted[first]];
+  return [...(t1 > 0 ? [[0, v0 + (v1 - v0) * -t0 / (t1 - t0)]] : []), ...shifted.slice(first)];
+}
+
 /** Was zu einem Zeitpunkt gleichzeitig wirkt, etwa „1,2 G Bremsen · 0,5 G links · 84 km/h“. */
 export function describe([long, lat], speed) {
   const g = x => `${Math.abs(x).toFixed(1).replace('.', ',')} G`;

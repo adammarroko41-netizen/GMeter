@@ -107,3 +107,11 @@ test('Kreis zeigt, wohin es dich drückt: Gas unten, Bremsen oben, Rechtskurve l
   near(c.circleOffset([0, 1]), [-1, 0]);
   near(c.circleOffset([0, -1]), [1, 0]);
 });
+
+test('Gefälle zählt im Auto nicht als Bremsen, in der Achterbahn bleibt die Schwerkraft', () => {
+  // Gleichmäßig 10 % bergab: keine Beschleunigung, aber die Schwerkraft kippt nach vorn.
+  const k = { restForce: [0, 1, 0], forward: [0, 0, -1] }, n = Math.hypot(1, 0.1);
+  const s = { t: 0, u: [0, 0, 0], g: [0, -1 / n, -0.1 / n] };
+  near(c.axes(k, s, 'car'), [0, 0, 0]);
+  assert.ok(c.axes(k, s, 'coaster')[0] < -0.09);
+});

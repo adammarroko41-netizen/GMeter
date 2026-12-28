@@ -1,6 +1,6 @@
 // Startet sofort aus dem Cache (auch offline) und lädt im Hintergrund nach: Updates gelten ab dem nächsten Öffnen.
 const CACHE = 'gmeter';
-const FILES = ['./', 'app.css', 'app.js', 'core.js', 'track.js', 'share.js', 'manifest.webmanifest', 'icon.png'];
+const FILES = ['./', 'app.css', 'app.js', 'core.js', 'track.js', 'share.js', 'course.js', 'manifest.webmanifest', 'icon.png'];
 
 const refresh = async () => {
   // Alles oder nichts, damit nie alte und neue Dateien gemischt werden.
